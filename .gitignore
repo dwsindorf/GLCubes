@@ -1,1 +1,98 @@
-/build/
+# MarchingCubes OpenGL Project .gitignore
+
+# Compiled Object files
+*.o
+*.obj
+
+# Executables
+*.exe
+*.out
+*.app
+MarchingCubesGL
+wxgears
+
+# Debug files
+*.dSYM/
+*.su
+*.idb
+*.pdb
+
+# Static and shared libraries
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+
+# Eclipse/CDT files
+.metadata
+.settings/
+.project
+.cproject
+*.tmp
+*.bak
+*.swp
+*~.nib
+local.properties
+.loadpath
+.recommenders
+
+# Visual Studio files
+*.vcxproj*
+*.sln
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+.vs/
+
+# Code::Blocks files
+*.cbp
+*.layout
+*.depend
+
+# Temporary files
+*~
+*.tmp
+*.temp
+.DS_Store
+Thumbs.db
+
+# Build directories
+build/
+debug/
+release/
+Debug/
+Release/
+x64/
+Win32/
+
+# CMake files
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+
+# Keep our custom Makefile
+!Makefile
+
+# Log files
+*.log
+
+# Package files
+*.tar.gz
+*.zip
+*.rar
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# wxWidgets specific
+*.pch
+*.plist
