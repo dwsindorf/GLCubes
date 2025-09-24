@@ -1,6 +1,6 @@
 #################
 # MarchingCubes OpenGL Project Makefile
-# Fixed for src/ directory structure
+# Updated for MarchingCubes integration
 #################
 MAKEFILE       = Makefile
 SHELL          = /bin/sh
@@ -14,7 +14,7 @@ OPTLVL        = -g
 
 # Source files (in src directory, objects in current directory)
 SRCDIR        = src
-CFILES        = MarchingCubesApp.cpp
+CFILES        = MarchingCubesApp.cpp MarchingCubes.cpp CubeTables.cpp PerlinNoise.cpp
 SOURCES       = $(addprefix $(SRCDIR)/, $(CFILES))
 OBJECTS       = $(CFILES:%.cpp=%.o)
 
@@ -30,7 +30,7 @@ LIBS          = `wx-config --libs --gl_libs`
 #################
 # Build targets
 #################
-all: $(OBJECTS) program
+build: $(OBJECTS) program
 
 program: $(OBJECTS)
 	$(CC) $(CFLAGS) -o $(PROGRAM) $(OBJECTS) $(LIBS)
@@ -40,12 +40,12 @@ program: $(OBJECTS)
 %.o: $(SRCDIR)/%.cpp
 	$(CC) $(CFLAGS) `wx-config --cxxflags` -c -o $@ $<
 
-test: $(PROGRAM)
-	./$(PROGRAM)
+run: $(PROGRAM)
+	./$(PROGRAM).exe
 
 clean:
 	rm -f *.o $(PROGRAM) $(PROGRAM).exe
-	rm -rf build/
+	rm -rf build/ output/
 
 install: $(PROGRAM)
 	@echo "Installing $(PROGRAM)..."
@@ -75,7 +75,8 @@ help:
 # Dependencies - objects in current dir, sources in src/
 #################
 MarchingCubesApp.o: $(SRCDIR)/MarchingCubesApp.cpp $(SRCDIR)/MarchingCubesApp.h
+MarchingCubes.o: $(SRCDIR)/MarchingCubes.cpp $(SRCDIR)/MarchingCubes.h $(SRCDIR)/Vector3.h $(SRCDIR)/PerlinNoise.h
+CubeTables.o: $(SRCDIR)/CubeTables.cpp $(SRCDIR)/MarchingCubes.h
+PerlinNoise.o: $(SRCDIR)/PerlinNoise.cpp $(SRCDIR)/PerlinNoise.h
 
-.PHONY: all program clean test install showenv help
-
-run:;         ./MarchingCubesGL.exe
+.PHONY: build clean run showenv help

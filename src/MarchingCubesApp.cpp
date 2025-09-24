@@ -29,8 +29,8 @@ using namespace std;
 //************************************************************
 bool MarchingCubesApp::OnInit()
 {
-    wxSize initSize(800, 600);
-    MainFrame *frame = new MainFrame(NULL, _T("MarchingCubes OpenGL Test"),  // Use _T() for ANSI compatibility
+    wxSize initSize(1000, 700);
+    MainFrame *frame = new MainFrame(NULL, _T("MarchingCubes OpenGL Visualization"),
         wxDefaultPosition, initSize);
     return true;
 }
@@ -44,10 +44,18 @@ BEGIN_EVENT_TABLE(MainFrame, wxFrame)
     EVT_MENU(wxID_EXIT, MainFrame::OnExit)
     EVT_TIMER(TIMER_ID, MainFrame::OnTimer)
     EVT_BUTTON(ID_START, MainFrame::OnStart)
+    EVT_BUTTON(ID_GENERATE_MESH, MainFrame::OnGenerateMesh)
+    EVT_BUTTON(ID_SAVE_OBJ, MainFrame::OnSaveOBJ)
     EVT_CHECKBOX(ID_WIREFRAME, MainFrame::OnWireframe)
     EVT_CHECKBOX(ID_LIGHTING, MainFrame::OnLighting)
+    EVT_CHECKBOX(ID_SMOOTH_NORMALS, MainFrame::OnSmoothNormals)
+    EVT_CHOICE(ID_FIELD_TYPE, MainFrame::OnFieldType)
+	EVT_CHOICE(ID_SCENE_TYPE, MainFrame::OnSceneType)
+    EVT_SLIDER(ID_ISO_VALUE, MainFrame::OnIsoValue)
+    EVT_SPINCTRL(ID_RESOLUTION, MainFrame::OnResolution)
     EVT_UPDATE_UI(ID_WIREFRAME, MainFrame::OnUpdateWireframe)
     EVT_UPDATE_UI(ID_LIGHTING, MainFrame::OnUpdateLighting)
+    EVT_UPDATE_UI(ID_SMOOTH_NORMALS, MainFrame::OnUpdateSmoothNormals)
 END_EVENT_TABLE()
 
 MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
@@ -57,44 +65,109 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     m_topSizer = new wxBoxSizer(wxVERTICAL);
 
     // Create OpenGL canvas
-    m_canvas = new GLCanvas(this, wxID_ANY, wxDefaultPosition, size);
+    m_canvas = new GLCanvas(this, wxID_ANY, wxDefaultPosition, wxSize(800, 500));
     
     // Create control panel
-    wxBoxSizer *controlSizer = new wxBoxSizer(wxHORIZONTAL);
+    wxBoxSizer *mainControlSizer = new wxBoxSizer(wxVERTICAL);
+    
+    // Top row - basic controls
+    wxBoxSizer *topRowSizer = new wxBoxSizer(wxHORIZONTAL);
     
     // Frame rate display
     wxStaticText *fpsLabel = new wxStaticText(this, -1, _T("FPS:"), 
         wxDefaultPosition, wxSize(40, 25));
     m_frameRate = new wxTextCtrl(this, ID_FRAMERATE, _T("0"), 
-        wxDefaultPosition, wxSize(80, 25), wxTE_READONLY);
+        wxDefaultPosition, wxSize(60, 25), wxTE_READONLY);
     
-    // Controls
+    // Basic rendering controls
     m_wireframe = new wxCheckBox(this, ID_WIREFRAME, _T("Wireframe"), 
-        wxDefaultPosition, wxSize(100, 25));
+        wxDefaultPosition, wxSize(80, 25));
     m_lighting = new wxCheckBox(this, ID_LIGHTING, _T("Lighting"), 
-        wxDefaultPosition, wxSize(100, 25));
+        wxDefaultPosition, wxSize(80, 25));
     m_lighting->SetValue(true);
     
+    m_smoothNormals = new wxCheckBox(this, ID_SMOOTH_NORMALS, _T("Smooth"), 
+        wxDefaultPosition, wxSize(70, 25));
+    
     m_start = new wxButton(this, ID_START, _T("Start"), 
+        wxDefaultPosition, wxSize(60, 25));
+    
+    // Layout top row
+    topRowSizer->Add(fpsLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    topRowSizer->Add(m_frameRate, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    topRowSizer->Add(m_wireframe, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    topRowSizer->Add(m_lighting, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    topRowSizer->Add(m_smoothNormals, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    topRowSizer->AddStretchSpacer();
+    topRowSizer->Add(m_start, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+
+    // Second row - MarchingCubes controls
+    wxBoxSizer *mcRowSizer = new wxBoxSizer(wxHORIZONTAL);
+    
+    // Scene type selection - ADD THIS FIRST
+    wxStaticText *sceneLabel = new wxStaticText(this, -1, _T("Scene:"));
+    m_sceneType = new wxChoice(this, ID_SCENE_TYPE);  // Make this a member variable
+    m_sceneType->Append(_T("Single"));
+    m_sceneType->Append(_T("Multiple"));
+    m_sceneType->Append(_T("Grid"));
+    m_sceneType->SetSelection(0); // Default to multiple objects
+
+    
+    // Field type selection
+    wxStaticText *fieldLabel = new wxStaticText(this, -1, _T("Field:"));
+    m_fieldType = new wxChoice(this, ID_FIELD_TYPE);
+    m_fieldType->Append(_T("Sphere"));
+    m_fieldType->Append(_T("Cube"));
+    m_fieldType->Append(_T("Noisy Sphere"));
+    m_fieldType->SetSelection(2); // Default to noisy sphere
+    
+    // ISO value slider
+    wxStaticText *isoLabel = new wxStaticText(this, -1, _T("ISO:"));
+    m_isoValue = new wxSlider(this, ID_ISO_VALUE, 0, -100, 100, 
         wxDefaultPosition, wxSize(100, 25));
     
-    // Layout controls
-    controlSizer->Add(fpsLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 5);
-    controlSizer->Add(m_frameRate, 0, wxALIGN_CENTER_VERTICAL | wxALL, 5);
-    controlSizer->Add(m_wireframe, 0, wxALIGN_CENTER_VERTICAL | wxALL, 5);
-    controlSizer->Add(m_lighting, 0, wxALIGN_CENTER_VERTICAL | wxALL, 5);
-    controlSizer->AddStretchSpacer();
-    controlSizer->Add(m_start, 0, wxALIGN_CENTER_VERTICAL | wxALL, 5);
+    // Resolution control
+    wxStaticText *resLabel = new wxStaticText(this, -1, _T("Detail:"));
+    m_resolution = new wxSpinCtrl(this, ID_RESOLUTION, _T("8"), 
+        wxDefaultPosition, wxSize(60, 25), wxSP_ARROW_KEYS, 4, 16, 8);
+    
+    // Generate and save buttons
+    m_generateMesh = new wxButton(this, ID_GENERATE_MESH, _T("Generate"), 
+        wxDefaultPosition, wxSize(80, 25));
+    m_saveOBJ = new wxButton(this, ID_SAVE_OBJ, _T("Save OBJ"), 
+        wxDefaultPosition, wxSize(80, 25));
+    
+    // Layout second row
+    mcRowSizer->Add(sceneLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    mcRowSizer->Add(m_sceneType, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    mcRowSizer->Add(fieldLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    mcRowSizer->Add(m_fieldType, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    mcRowSizer->Add(isoLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    mcRowSizer->Add(m_isoValue, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    mcRowSizer->Add(resLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    mcRowSizer->Add(m_resolution, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    mcRowSizer->AddStretchSpacer();
+    mcRowSizer->Add(m_generateMesh, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    mcRowSizer->Add(m_saveOBJ, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+
+    // Combine control rows
+    mainControlSizer->Add(topRowSizer, 0, wxEXPAND | wxALL, 5);
+    mainControlSizer->Add(mcRowSizer, 0, wxEXPAND | wxALL, 5);
 
     // Layout main frame
     m_topSizer->Add(m_canvas, 1, wxEXPAND, 0);
-    m_topSizer->Add(controlSizer, 0, wxEXPAND | wxALL, 5);
+    m_topSizer->Add(mainControlSizer, 0, wxEXPAND | wxALL, 0);
     
     SetSizerAndFit(m_topSizer);
     Centre();
     Show(true);
     
     m_running = false;
+    
+    // Initialize with MarchingCubes mesh
+    m_canvas->UseMarchingCubes(true);
+    m_canvas->GenerateMarchingCubesMesh();
+    m_canvas->SetSceneType(GLCanvas::SINGLE_OBJECT);
 }
 
 void MainFrame::OnExit(wxCommandEvent& WXUNUSED(event))
@@ -121,6 +194,22 @@ void MainFrame::OnStart(wxCommandEvent& event)
     }
 }
 
+void MainFrame::OnGenerateMesh(wxCommandEvent& event)
+{
+    m_canvas->GenerateMarchingCubesMesh();
+}
+
+void MainFrame::OnSaveOBJ(wxCommandEvent& event)
+{
+    wxFileDialog saveDialog(this, _T("Save OBJ file"), _T(""), _T("marchingcubes.obj"),
+        _T("OBJ files (*.obj)|*.obj"), wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    
+    if (saveDialog.ShowModal() == wxID_OK)
+    {
+        m_canvas->SaveMeshToOBJ(saveDialog.GetPath());
+    }
+}
+
 void MainFrame::OnWireframe(wxCommandEvent& event)
 {
     m_canvas->SetWireframe(event.IsChecked());
@@ -133,6 +222,52 @@ void MainFrame::OnLighting(wxCommandEvent& event)
     m_canvas->Refresh();
 }
 
+void MainFrame::OnSmoothNormals(wxCommandEvent& event)
+{
+    m_canvas->SetSmoothNormals(event.IsChecked());
+    m_canvas->RebuildScene();
+    m_canvas->GenerateMarchingCubesMesh(); // Regenerate with new normal setting
+    m_canvas->Refresh();
+}
+
+void MainFrame::OnFieldType(wxCommandEvent& event)
+{
+    MarchingCubes::FieldType type;
+    switch (event.GetSelection())
+    {
+        case 0: type = MarchingCubes::SPHERE; break;
+        case 1: type = MarchingCubes::CUBE; break;
+        case 2: 
+        default: type = MarchingCubes::NOISE; break;
+    }
+    m_canvas->SetFieldType(type);
+    m_canvas->GenerateMarchingCubesMesh();
+}
+void MainFrame::OnSceneType(wxCommandEvent& event)
+{
+    GLCanvas::SceneType type;
+    switch (event.GetSelection())
+    {
+        default:
+        case 0: type = GLCanvas::SINGLE_OBJECT; break;
+        case 1: type = GLCanvas::MULTIPLE_OBJECTS; break;
+        case 2: type = GLCanvas::CUSTOM_SCENE; break;
+    }
+    m_canvas->SetSceneType(type);
+    m_canvas->MakeDisplayList();
+    m_canvas->Refresh();
+}
+void MainFrame::OnIsoValue(wxCommandEvent& event)
+{
+    float isoValue = (float)m_isoValue->GetValue() / 100.0f; // Convert to -1.0 to 1.0 range
+    m_canvas->SetIsoValue(isoValue);
+}
+
+void MainFrame::OnResolution(wxSpinEvent& event)
+{
+    m_canvas->SetResolution(event.GetValue());
+}
+
 void MainFrame::OnUpdateWireframe(wxUpdateUIEvent& event)
 {
     event.Check(m_canvas->IsWireframe());
@@ -141,6 +276,11 @@ void MainFrame::OnUpdateWireframe(wxUpdateUIEvent& event)
 void MainFrame::OnUpdateLighting(wxUpdateUIEvent& event)
 {
     event.Check(m_canvas->IsLighting());
+}
+
+void MainFrame::OnUpdateSmoothNormals(wxUpdateUIEvent& event)
+{
+    event.Check(m_canvas->IsSmoothNormals());
 }
 
 void MainFrame::StartTimer()
@@ -198,21 +338,33 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     // Initialize rendering options
     m_wireframe = false;
     m_lighting = true;
+    m_smoothNormals = false;
     
     // Initialize performance tracking
     m_frameCount = 0;
     m_frameRate = 0.0;
     m_elapsedTime = 0.0;
     
-    // Initialize OpenGL context - simplified for ANSI compatibility
+    // Initialize OpenGL context
     m_context = new wxGLContext(this);
     
-    // Initialize test objects
+    // Initialize mesh objects
     m_displayList = 0;
+    m_useMarchingCubes = true;
+    
+    // Initialize MarchingCubes parameters
+    m_fieldType = MarchingCubes::NOISE;
+    m_isoValue = 0.0f;
+    m_resolution = 8;
+    m_objectCenter = Vector3(0, 0, 0);
+    m_objectSize = Vector3(4, 4, 4);
+    
+    // Initialize MarchingCubes scene
+    m_scene = std::unique_ptr<MarchingCubesScene>(new MarchingCubesScene());
+    m_scene->setViewpoint(Vector3(0.0f, 0.0f, 8.0f));
     
     // Initialize running state
     m_running = false;
-    
     m_timerInterval = 16; // ~60 FPS
 }
 
@@ -245,8 +397,9 @@ void GLCanvas::InitGL()
     // Setup lighting
     SetupLighting();
     
-    // Create test objects
-    CreateTestObjects();
+    // Create initial objects
+    CreateCube();
+    MakeDisplayList();
     
     // Print OpenGL version
     const GLubyte *version = glGetString(GL_VERSION);
@@ -303,100 +456,116 @@ void GLCanvas::SetupViewport(int width, int height)
     glTranslatef(0.0f, 0.0f, -15.0f);
 }
 
-void GLCanvas::CreateTestObjects()
-{
-    m_testMesh.clear();
-    
-    // Create a simple cube by default
-    CreateCube();
-    
-    // Create display list for better performance
-    if (m_displayList > 0)
-        glDeleteLists(m_displayList, 1);
-    
-    m_displayList = glGenLists(1);
-    glNewList(m_displayList, GL_COMPILE);
-    
-    glBegin(GL_TRIANGLES);
-    for (size_t i = 0; i < m_testMesh.size(); i++)
-    {
-        const Triangle& tri = m_testMesh[i];
-        for (int j = 0; j < 3; j++)
-        {
-            glNormal3f(tri.v[j].nx, tri.v[j].ny, tri.v[j].nz);
-            glVertex3f(tri.v[j].x, tri.v[j].y, tri.v[j].z);
-        }
-    }
-    glEnd();
-    
-    glEndList();
+void GLCanvas::MakeDisplayList() {
+	// Rebuild display list
+	if (m_displayList > 0)
+		glDeleteLists(m_displayList, 1);
+
+	m_displayList = glGenLists(1);
+	glNewList(m_displayList, GL_COMPILE);
+
+	glBegin(GL_TRIANGLES);
+
+	if (m_useMarchingCubes) {
+		for (size_t i = 0; i < m_marchingCubesMesh.size(); i++) {
+			const GLTriangle &tri = m_marchingCubesMesh[i];
+			for (int j = 0; j < 3; j++) {
+				glNormal3f(tri.v[j].nx, tri.v[j].ny, tri.v[j].nz);
+				glVertex3f(tri.v[j].x, tri.v[j].y, tri.v[j].z);
+			}
+		}
+	} else {
+		for (size_t i = 0; i < m_testMesh.size(); i++) {
+			const GLTriangle &tri = m_testMesh[i];
+			for (int j = 0; j < 3; j++) {
+				glNormal3f(tri.v[j].nx, tri.v[j].ny, tri.v[j].nz);
+				glVertex3f(tri.v[j].x, tri.v[j].y, tri.v[j].z);
+			}
+		}
+	}
+
+	glEnd();
+	glEndList();
+//    
+//    cout << "Created display list with " 
+//         << (m_useMarchingCubes ? m_marchingCubesMesh.size() : m_testMesh.size()) 
+//         << " triangles" << endl;
 }
 
 void GLCanvas::CreateCube()
 {
     m_testMesh.clear();
     
-    // Define cube vertices (using right-handed coordinate system)
     float size = 2.0f;
-    Vertex vertices[8] = {
-        // Bottom face (z = -size)
-        Vertex(-size, -size, -size),  // 0: bottom-left-back
-        Vertex( size, -size, -size),  // 1: bottom-right-back  
-        Vertex( size,  size, -size),  // 2: top-right-back
-        Vertex(-size,  size, -size),  // 3: top-left-back
-        // Top face (z = +size)
-        Vertex(-size, -size,  size),  // 4: bottom-left-front
-        Vertex( size, -size,  size),  // 5: bottom-right-front
-        Vertex( size,  size,  size),  // 6: top-right-front
-        Vertex(-size,  size,  size)   // 7: top-left-front
+    GLVertex vertices[8] = {
+        GLVertex(-size, -size, -size, 0, 0, 0),  // 0
+        GLVertex( size, -size, -size, 0, 0, 0),  // 1
+        GLVertex( size,  size, -size, 0, 0, 0),  // 2
+        GLVertex(-size,  size, -size, 0, 0, 0),  // 3
+        GLVertex(-size, -size,  size, 0, 0, 0),  // 4
+        GLVertex( size, -size,  size, 0, 0, 0),  // 5
+        GLVertex( size,  size,  size, 0, 0, 0),  // 6
+        GLVertex(-size,  size,  size, 0, 0, 0)   // 7
     };
     
-    // Define cube faces with correct counter-clockwise winding
-    // Each face is defined as two triangles with proper winding order
     struct Face {
-        int v1, v2, v3;  // Triangle vertices (counter-clockwise)
-        float nx, ny, nz; // Face normal
+        int v1, v2, v3;
+        float nx, ny, nz;
     };
     
     Face faces[12] = {
-        // Front face (z = +size) - looking at positive Z
+        // Front face
         {4, 5, 6,  0, 0, 1}, {4, 6, 7,  0, 0, 1},
-        
-        // Back face (z = -size) - looking at negative Z  
+        // Back face
         {1, 0, 3,  0, 0, -1}, {1, 3, 2,  0, 0, -1},
-        
-        // Left face (x = -size) - looking at negative X
+        // Left face
         {0, 4, 7,  -1, 0, 0}, {0, 7, 3,  -1, 0, 0},
-        
-        // Right face (x = +size) - looking at positive X
+        // Right face
         {5, 1, 2,  1, 0, 0}, {5, 2, 6,  1, 0, 0},
-        
-        // Top face (y = +size) - looking at positive Y
+        // Top face
         {3, 7, 6,  0, 1, 0}, {3, 6, 2,  0, 1, 0},
-        
-        // Bottom face (y = -size) - looking at negative Y
+        // Bottom face
         {0, 1, 5,  0, -1, 0}, {0, 5, 4,  0, -1, 0}
     };
     
-    // Create triangles
     for (int i = 0; i < 12; i++)
     {
-        Triangle tri;
-        
-        // Set vertices with correct winding order
+        GLTriangle tri;
         tri.v[0] = vertices[faces[i].v1];
-        tri.v[1] = vertices[faces[i].v2]; 
+        tri.v[1] = vertices[faces[i].v2];
         tri.v[2] = vertices[faces[i].v3];
         
         // Set normals
-        tri.v[0].nx = faces[i].nx; tri.v[0].ny = faces[i].ny; tri.v[0].nz = faces[i].nz;
-        tri.v[1].nx = faces[i].nx; tri.v[1].ny = faces[i].ny; tri.v[1].nz = faces[i].nz;
-        tri.v[2].nx = faces[i].nx; tri.v[2].ny = faces[i].ny; tri.v[2].nz = faces[i].nz;
+        for (int j = 0; j < 3; j++)
+        {
+            tri.v[j].nx = faces[i].nx;
+            tri.v[j].ny = faces[i].ny;
+            tri.v[j].nz = faces[i].nz;
+        }
         
         m_testMesh.push_back(tri);
     }
+}
+
+void GLCanvas::CreateMarchingCubesMesh()
+{
+	//CreateSingleObjectScene();
+}
+
+void GLCanvas::ConvertMarchingCubesTriangles(const std::vector<Triangle>& mcTriangles)
+{
+    m_marchingCubesMesh.clear();
+    m_marchingCubesMesh.reserve(mcTriangles.size());
     
-    cout << "Created cube with " << m_testMesh.size() << " triangles" << endl;
+    for (const Triangle& mcTri : mcTriangles)
+    {
+        GLTriangle glTri;
+        for (int i = 0; i < 3; i++)
+        {
+            glTri.v[i] = GLVertex(mcTri.vertices[i], mcTri.normal);
+        }
+        m_marchingCubesMesh.push_back(glTri);
+    }
 }
 
 void GLCanvas::RenderMesh()
@@ -423,7 +592,7 @@ void GLCanvas::TimeTick()
     // Rotate the object
     if (m_running)
     {
-        m_viewRotY += 1.0;
+        m_viewRotY += 0.5;
         if (m_viewRotY >= 360.0)
             m_viewRotY -= 360.0;
     }
@@ -457,6 +626,168 @@ void GLCanvas::SetLighting(bool lighting)
         glDisable(GL_LIGHTING);
 }
 
+void GLCanvas::SetSmoothNormals(bool smooth)
+{
+    m_smoothNormals = smooth;
+}
+
+void GLCanvas::SetFieldType(MarchingCubes::FieldType type)
+{
+    m_fieldType = type;
+}
+
+void GLCanvas::SetIsoValue(float value)
+{
+    m_isoValue = value;
+    // Note: ISO value changes require mesh regeneration
+    // This could be triggered automatically or manually
+}
+
+void GLCanvas::SetResolution(int resolution)
+{
+    m_resolution = resolution;
+    // Note: Resolution changes require mesh regeneration
+}
+
+void GLCanvas::GenerateMarchingCubesMesh()
+{
+    CreateMarchingCubesMesh();
+    MakeDisplayList(); // Rebuild display list
+    Refresh();
+}
+
+void GLCanvas::SaveMeshToOBJ(const wxString& filename)
+{
+    if (!m_useMarchingCubes || m_marchingCubesMesh.empty())
+    {
+        wxMessageBox(_T("No MarchingCubes mesh to save!"), _T("Error"));
+        return;
+    }
+    
+    // Convert wxString to std::string
+    std::string stdFilename(filename.mb_str());
+    
+    // Use the MarchingCubes scene to save
+    if (m_scene)
+    {
+        m_scene->saveScene(stdFilename, false); // Don't include markers in OpenGL version
+        wxMessageBox(wxString::Format(_T("Saved %zu triangles to %s"), 
+            m_marchingCubesMesh.size(), filename), _T("Save Complete"));
+    }
+}
+
+void GLCanvas::UseMarchingCubes(bool use)
+{
+    m_useMarchingCubes = use;
+    MakeDisplayList();
+}
+
+void GLCanvas::SetSceneType(SceneType type)
+{
+	m_type=type;
+	RebuildScene();
+//    switch(type) {
+//        case SINGLE_OBJECT:
+//        	std::cout<<"Single Object"<<std::endl;
+//            CreateSingleObjectScene();
+//            break;
+//        case MULTIPLE_OBJECTS:
+//        	std::cout<<"Multiple Objects"<<std::endl;
+//            CreateMultiObjectScene();
+//            break;
+//        case CUSTOM_SCENE:
+//            CreateCustomScene();
+//            break;
+//    }
+}
+
+void GLCanvas::RebuildScene()
+{
+    switch(m_type) {
+        case SINGLE_OBJECT:
+        	std::cout<<"Single Object"<<std::endl;
+            CreateSingleObjectScene();
+            break;
+        case MULTIPLE_OBJECTS:
+        	std::cout<<"Multiple Objects"<<std::endl;
+            CreateMultiObjectScene();
+            break;
+        case CUSTOM_SCENE:
+            CreateCustomScene();
+            break;
+    }
+}
+void GLCanvas::CreateSingleObjectScene()
+{
+    cout << "Creating single object scene..." << endl;
+    
+    MarchingCubes::setField(m_fieldType);
+    MarchingCubes::useSmoothedNormals = m_smoothNormals;
+    
+    m_scene.reset(new MarchingCubesScene());
+    m_scene->setViewpoint(Vector3(0, 0, 8));
+    
+    // Single centered object
+    m_scene->addObject(Vector3(0, 0, -2), Vector3(4, 4, 4), "main_object");
+    
+    auto mcTriangles = m_scene->generateScene(true);
+    ConvertMarchingCubesTriangles(mcTriangles);
+    
+    cout << "Single object: " << m_marchingCubesMesh.size() << " triangles" << endl;
+}
+
+void GLCanvas::CreateMultiObjectScene()
+{
+    cout << "Creating multi-object scene..." << endl;
+    
+    MarchingCubes::setField(m_fieldType);
+    MarchingCubes::useSmoothedNormals = m_smoothNormals;
+    
+    m_scene.reset(new MarchingCubesScene());
+    m_scene->setViewpoint(Vector3(0, 0, 8));
+    
+    // Multiple objects at different distances (like your original code)
+    m_scene->addObject(Vector3(0, 0, -2), Vector3(2, 2, 2), "close");
+    m_scene->addObject(Vector3(4, 0, -6), Vector3(2, 2, 2), "medium_right");  
+    m_scene->addObject(Vector3(-4, 0, -6), Vector3(2, 2, 2), "medium_left");
+    m_scene->addObject(Vector3(0, 4, -10), Vector3(3, 3, 3), "far_up");
+    m_scene->addObject(Vector3(0, -4, -10), Vector3(3, 3, 3), "far_down");
+    m_scene->addObject(Vector3(6, 2, -14), Vector3(3, 3, 3), "very_far_right");
+    m_scene->addObject(Vector3(-6, -2, -18), Vector3(4, 4, 4), "distant");
+    
+    auto mcTriangles = m_scene->generateScene(true);
+    ConvertMarchingCubesTriangles(mcTriangles);
+    
+    cout << "Multi-object scene: " << m_marchingCubesMesh.size() << " triangles" << endl;
+}
+
+void GLCanvas::CreateCustomScene()
+{
+    cout << "Creating custom scene..." << endl;
+    
+    MarchingCubes::setField(m_fieldType);
+    MarchingCubes::useSmoothedNormals = m_smoothNormals;
+    
+    m_scene.reset(new MarchingCubesScene());
+    m_scene->setViewpoint(Vector3(0, 0, 8));
+    
+    // Create a grid of objects
+    for (int x = -2; x <= 2; x += 2) {
+        for (int y = -2; y <= 2; y += 2) {
+            for (int z = -6; z >= -12; z -= 3) {
+                Vector3 pos(x * 2.0f, y * 2.0f, z);
+                Vector3 size(1.5f, 1.5f, 1.5f);
+                wxString name = wxString::Format("obj_%d_%d_%d", x, y, z);
+                m_scene->addObject(pos, size, std::string(name.mb_str()));
+            }
+        }
+    }
+    
+    auto mcTriangles = m_scene->generateScene(true);
+    ConvertMarchingCubesTriangles(mcTriangles);
+    
+    cout << "Custom grid scene: " << m_marchingCubesMesh.size() << " triangles" << endl;
+}
 void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 {
     wxPaintDC dc(this);
@@ -485,9 +816,9 @@ void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
     glRotatef((float)m_viewRotY, 0.0f, 1.0f, 0.0f);
     glRotatef((float)m_viewRotZ, 0.0f, 0.0f, 1.0f);
     
-    // Set color
+    // Set color for non-lit rendering
     if (!m_lighting)
-        glColor3f(0.7f, 0.7f, 0.7f);
+        glColor3f(0.7f, 0.7f, 0.9f);
     
     // Render the mesh
     RenderMesh();

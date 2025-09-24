@@ -12,6 +12,9 @@
 #include "wx/textctrl.h"
 #include "wx/stattext.h"
 #include "wx/sizer.h"
+#include "wx/choice.h"
+#include "wx/slider.h"
+#include "wx/spinctrl.h"
 
 #ifdef __DARWIN__
     #include <OpenGL/gl.h>
@@ -22,6 +25,11 @@
 #endif
 
 #include <vector>
+#include <memory>
+
+// Include MarchingCubes system
+#include "Vector3.h"
+#include "MarchingCubes.h"
 
 // Forward declarations
 class GLCanvas;
@@ -40,9 +48,16 @@ class MainFrame : public wxFrame
     bool m_running;
     wxCheckBox *m_wireframe;
     wxCheckBox *m_lighting;
+    wxCheckBox *m_smoothNormals;
     wxButton *m_start;
+    wxButton *m_generateMesh;
+    wxButton *m_saveOBJ;
     wxTextCtrl *m_frameRate;
+    wxChoice *m_fieldType;
+    wxSlider *m_isoValue;
+    wxSpinCtrl *m_resolution;
     wxBoxSizer *m_topSizer;
+    wxChoice *m_sceneType;
     GLCanvas *m_canvas;
 
 public:
@@ -54,8 +69,17 @@ public:
     void OnStart(wxCommandEvent& event);
     void OnWireframe(wxCommandEvent& event);
     void OnLighting(wxCommandEvent& event);
+    void OnSmoothNormals(wxCommandEvent& event);
+    void OnGenerateMesh(wxCommandEvent& event);
+    void OnSaveOBJ(wxCommandEvent& event);
+    void OnFieldType(wxCommandEvent& event);
+    void OnIsoValue(wxCommandEvent& event);
+    void OnResolution(wxSpinEvent& event);
+    void OnSceneType(wxCommandEvent& event);
+    
     void OnUpdateWireframe(wxUpdateUIEvent& event);
     void OnUpdateLighting(wxUpdateUIEvent& event);
+    void OnUpdateSmoothNormals(wxUpdateUIEvent& event);
 
     void StartTimer();
 
@@ -63,28 +87,40 @@ private:
     DECLARE_EVENT_TABLE()
 };
 
-/* Vertex structure */
-struct Vertex
+/* Bridge between MarchingCubes Triangle and OpenGL Vertex */
+struct GLVertex
 {
     float x, y, z;
     float nx, ny, nz; // normal
-    Vertex(float _x = 0, float _y = 0, float _z = 0, 
+    GLVertex(float _x = 0, float _y = 0, float _z = 0, 
            float _nx = 0, float _ny = 0, float _nz = 1) 
         : x(_x), y(_y), z(_z), nx(_nx), ny(_ny), nz(_nz) {}
+    
+    GLVertex(const Vector3& pos, const Vector3& normal)
+        : x(pos.x), y(pos.y), z(pos.z), nx(normal.x), ny(normal.y), nz(normal.z) {}
 };
 
-/* Triangle structure */
-struct Triangle
+/* OpenGL Triangle structure */
+struct GLTriangle
 {
-    Vertex v[3];
-    Triangle() {}
-    Triangle(const Vertex& v0, const Vertex& v1, const Vertex& v2)
+    GLVertex v[3];
+    GLTriangle() {}
+    GLTriangle(const GLVertex& v0, const GLVertex& v1, const GLVertex& v2)
     {
         v[0] = v0; v[1] = v1; v[2] = v2;
     }
+    
+    // Convert from MarchingCubes Triangle
+    GLTriangle(const Triangle& mcTriangle)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            v[i] = GLVertex(mcTriangle.vertices[i], mcTriangle.normal);
+        }
+    }
 };
 
-/* OpenGL Canvas Class - Simplified for ANSI compatibility */
+/* OpenGL Canvas Class with MarchingCubes integration */
 class GLCanvas : public wxGLCanvas
 {
     // View parameters
@@ -98,6 +134,7 @@ class GLCanvas : public wxGLCanvas
     // Rendering options
     bool m_wireframe;
     bool m_lighting;
+    bool m_smoothNormals;
     
     // Performance tracking
     wxStopWatch m_stopwatch;
@@ -108,22 +145,51 @@ class GLCanvas : public wxGLCanvas
     // OpenGL context
     wxGLContext* m_context;
     
-    // Test objects
-    std::vector<Triangle> m_testMesh;
+    // Mesh data - both simple test objects and MarchingCubes
+    std::vector<GLTriangle> m_testMesh;
+    std::vector<GLTriangle> m_marchingCubesMesh;
     GLuint m_displayList;
+    bool m_useMarchingCubes;
+    
+    // MarchingCubes parameters
+    MarchingCubes::FieldType m_fieldType;
+    float m_isoValue;
+    int m_resolution;
+    Vector3 m_objectCenter;
+    Vector3 m_objectSize;
+    
+    // MarchingCubes scene
+    std::unique_ptr<MarchingCubesScene> m_scene;
     
     // Private methods
     void InitGL();
     void SetupLighting();
     void SetupViewport(int width, int height);
-    void CreateTestObjects();
     void CreateCube();
+    void CreateMarchingCubesMesh();
+    void ConvertMarchingCubesTriangles(const std::vector<Triangle>& mcTriangles);
     void RenderMesh();
     void CalculateFrameRate();
 
 public:
     int m_timerInterval;
     bool m_running;
+    
+public:
+    enum SceneType {
+        SINGLE_OBJECT,
+        MULTIPLE_OBJECTS,
+        CUSTOM_SCENE
+    };
+ 
+    SceneType m_type;
+
+    void SetSceneType(SceneType type);
+    void CreateSingleObjectScene();
+    void CreateMultiObjectScene();
+    void CreateCustomScene();
+    void MakeDisplayList();
+    void RebuildScene();
 
     GLCanvas(wxWindow *parent, wxWindowID id = wxID_ANY,
         const wxPoint& pos = wxDefaultPosition,
@@ -139,8 +205,20 @@ public:
     // Rendering options
     void SetWireframe(bool wireframe);
     void SetLighting(bool lighting);
+    void SetSmoothNormals(bool smooth);
     bool IsWireframe() const { return m_wireframe; }
     bool IsLighting() const { return m_lighting; }
+    bool IsSmoothNormals() const { return m_smoothNormals; }
+    
+    // MarchingCubes controls
+    void SetFieldType(MarchingCubes::FieldType type);
+    void SetIsoValue(float value);
+    void SetResolution(int resolution);
+    void GenerateMarchingCubesMesh();
+    void SaveMeshToOBJ(const wxString& filename);
+    
+    // Toggle between test objects and MarchingCubes
+    void UseMarchingCubes(bool use);
 
     // Event handlers
     void OnSize(wxSizeEvent& event);
@@ -160,8 +238,15 @@ enum
 {
     ID_WIREFRAME = 1000,
     ID_LIGHTING,
+    ID_SMOOTH_NORMALS,
     ID_START,
+    ID_GENERATE_MESH,
+    ID_SAVE_OBJ,
     ID_FRAMERATE,
+    ID_FIELD_TYPE,
+    ID_ISO_VALUE,
+    ID_RESOLUTION,
+	ID_SCENE_TYPE,
     TIMER_ID
 };
 
