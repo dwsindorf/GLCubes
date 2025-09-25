@@ -71,6 +71,7 @@ FastVertexCache* MarchingCubes::activeCachePtr = &MarchingCubes::cache;
 MarchingCubes::FieldType MarchingCubes::type = INIT;
 Vector3 MarchingCubes::currentObjectCenter;
 bool MarchingCubes::useSmoothedNormals = false;
+float MarchingCubes::baseResolution=8.0f;
 
 void MarchingCubes::setField(FieldType newtype) {
     if(newtype != type) {
@@ -190,11 +191,11 @@ std::vector<Triangle> MarchingCubes::generateMesh(
                 }
                 
                 // Skip if voxel is entirely inside or outside
-//#ifdef CULL_CUBES
-//                if (edgeTable[cubeIndex] == 0) {
-//                    continue;
-//                }
-//#endif
+#ifdef CULL_CUBES
+                if (edgeTable[cubeIndex] == 0) {
+                    continue;
+                }
+#endif
               
                 // Find intersection points on edges
                 Vector3 vertList[12];

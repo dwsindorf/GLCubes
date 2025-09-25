@@ -241,7 +241,9 @@ void MainFrame::OnFieldType(wxCommandEvent& event)
         default: type = MarchingCubes::NOISE; break;
     }
     m_canvas->SetFieldType(type);
+    m_canvas->RebuildScene();
     m_canvas->GenerateMarchingCubesMesh();
+    m_canvas->Refresh();
 }
 void MainFrame::OnSceneType(wxCommandEvent& event)
 {
@@ -351,11 +353,12 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     // Initialize mesh objects
     m_displayList = 0;
     m_useMarchingCubes = true;
+    m_baseResolution = 8.0f;  // Default value
     
     // Initialize MarchingCubes parameters
     m_fieldType = MarchingCubes::NOISE;
     m_isoValue = 0.0f;
-    m_resolution = 8;
+    m_resolution = 8; // integer choice value
     m_objectCenter = Vector3(0, 0, 0);
     m_objectSize = Vector3(4, 4, 4);
     
@@ -391,7 +394,7 @@ void GLCanvas::InitGL()
     glDepthFunc(GL_LEQUAL);
     
     // Enable back face culling
-    glEnable(GL_CULL_FACE);
+    glDisable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     
     // Setup lighting
@@ -639,19 +642,21 @@ void GLCanvas::SetFieldType(MarchingCubes::FieldType type)
 void GLCanvas::SetIsoValue(float value)
 {
     m_isoValue = value;
-    // Note: ISO value changes require mesh regeneration
-    // This could be triggered automatically or manually
+    RebuildScene();
+    GenerateMarchingCubesMesh();  // Add this line
 }
 
 void GLCanvas::SetResolution(int resolution)
 {
-    m_resolution = resolution;
+	m_baseResolution = (float)resolution;
+    RebuildScene();
+    GenerateMarchingCubesMesh();  // Add this line
     // Note: Resolution changes require mesh regeneration
 }
 
 void GLCanvas::GenerateMarchingCubesMesh()
 {
-    CreateMarchingCubesMesh();
+    //CreateMarchingCubesMesh();
     MakeDisplayList(); // Rebuild display list
     Refresh();
 }
@@ -686,19 +691,6 @@ void GLCanvas::SetSceneType(SceneType type)
 {
 	m_type=type;
 	RebuildScene();
-//    switch(type) {
-//        case SINGLE_OBJECT:
-//        	std::cout<<"Single Object"<<std::endl;
-//            CreateSingleObjectScene();
-//            break;
-//        case MULTIPLE_OBJECTS:
-//        	std::cout<<"Multiple Objects"<<std::endl;
-//            CreateMultiObjectScene();
-//            break;
-//        case CUSTOM_SCENE:
-//            CreateCustomScene();
-//            break;
-//    }
 }
 
 void GLCanvas::RebuildScene()
@@ -723,9 +715,10 @@ void GLCanvas::CreateSingleObjectScene()
     
     MarchingCubes::setField(m_fieldType);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
+    MarchingCubes::baseResolution = m_baseResolution;
     
     m_scene.reset(new MarchingCubesScene());
-    m_scene->setViewpoint(Vector3(0, 0, 8));
+    m_scene->setViewpoint(Vector3(0, 0, 12));
     
     // Single centered object
     m_scene->addObject(Vector3(0, 0, -2), Vector3(4, 4, 4), "main_object");
@@ -742,6 +735,7 @@ void GLCanvas::CreateMultiObjectScene()
     
     MarchingCubes::setField(m_fieldType);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
+    MarchingCubes::baseResolution = m_baseResolution;
     
     m_scene.reset(new MarchingCubesScene());
     m_scene->setViewpoint(Vector3(0, 0, 8));
@@ -767,6 +761,7 @@ void GLCanvas::CreateCustomScene()
     
     MarchingCubes::setField(m_fieldType);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
+    MarchingCubes::baseResolution = m_baseResolution;
     
     m_scene.reset(new MarchingCubesScene());
     m_scene->setViewpoint(Vector3(0, 0, 8));

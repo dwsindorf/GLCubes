@@ -150,6 +150,7 @@ class GLCanvas : public wxGLCanvas
     std::vector<GLTriangle> m_marchingCubesMesh;
     GLuint m_displayList;
     bool m_useMarchingCubes;
+    float m_baseResolution;  // UI-controlled base resolution
     
     // MarchingCubes parameters
     MarchingCubes::FieldType m_fieldType;

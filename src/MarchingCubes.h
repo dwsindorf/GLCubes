@@ -34,9 +34,10 @@ struct Cube {
 class FastVertexCache {
 private:
     uint64_t makeKey(float x, float y, float z) {
-        int ix = (int)(x * 1000.0f);
-        int iy = (int)(y * 1000.0f);
-        int iz = (int)(z * 1000.0f);
+        float snap = 0.001f;
+        int ix = (int)(round(x / snap) * 1000);
+        int iy = (int)(round(y / snap) * 1000); 
+        int iz = (int)(round(z / snap) * 1000);
         uint64_t key = ((uint64_t)(ix & 0x1FFFFF) << 42) |
                        ((uint64_t)(iy & 0x1FFFFF) << 21) |
                        ((uint64_t)(iz & 0x1FFFFF));
@@ -116,6 +117,7 @@ public:
     static FastVertexCache cache;
     static bool useSmoothedNormals;
     static FastVertexCache* activeCachePtr;
+    static float baseResolution;
 
     static void setActiveCache(FastVertexCache* cachePtr) {
         activeCachePtr = cachePtr;
@@ -148,31 +150,38 @@ public:
     void printStats(){
          std::cout << "  VoxelSize: " << effectiveDetail<< "  Voxels per cube: " << resolution << "^3 = "
                     << (resolution * resolution * resolution) << std::endl;
-     }
+    }
+    
 };
 
 class LODCalculator {
 public:
-    static LODParameters calculateLOD(const Vector3& objectCenter, const Vector3& objectSize, const Vector3& viewpoint) {
-        float distance = (objectCenter - viewpoint).length();
-        float cubeSize = 0.25f;
-        float referenceDistance = 5.0f;
-        float baseResolution = 8.0f;
-        
-        int resolution = (int)(baseResolution * referenceDistance / distance);
-        resolution = std::max(2, std::min(16, resolution));
-        
-        float voxelSize = cubeSize / resolution;
+	static LODParameters calculateLOD(const Vector3& objectCenter, const Vector3& objectSize, const Vector3& viewpoint) {
+	    float distance = (objectCenter - viewpoint).length();
+	    float cubeSize = 0.25f;
+	    float referenceDistance = 5.0f;
+	    
+	    // Use the baseResolution directly as before, just with the UI control
+	    int resolution = (int)(MarchingCubes::baseResolution * referenceDistance / distance);
+	    resolution = std::max(2, std::min(16, resolution));
+	    
+	    float voxelSize = cubeSize / resolution;
 
-        LODParameters lod;
-        lod.cubeSize = cubeSize;
-        lod.resolution = resolution;
-        lod.effectiveDetail = voxelSize;
+	    LODParameters lod;
+	    lod.cubeSize = cubeSize;
+	    lod.resolution = resolution;
+	    lod.effectiveDetail = voxelSize;
 
-        return lod;
+	    return lod;
+	}
+	static int snapToPowerOf2(int value) {
+        if (value <= 2) return 2;
+        if (value <= 4) return 4;
+        if (value <= 8) return 8;
+        if (value <= 16) return 16;
+        return 16;  // Cap at 16
     }
- };
-
+};
 class MarchingCubesObject {
 private:
     Vector3 center;
@@ -202,18 +211,23 @@ private:
     std::vector<Cube> subdivideVolume(const Vector3& boundsMin, const Vector3& boundsMax, float cubeSize) {
         std::vector<Cube> cubes;
         
-        Vector3 size = boundsMax - boundsMin;
-        int numX = (int)ceil(size.x / cubeSize);
-        int numY = (int)ceil(size.y / cubeSize);
-        int numZ = (int)ceil(size.z / cubeSize);
+        // Calculate center from bounds
+        Vector3 center = (boundsMin + boundsMax) * 0.5f;
+        Vector3 totalSize = boundsMax - boundsMin;
         
-        for (int x = 0; x < numX; x++) {
-            for (int y = 0; y < numY; y++) {
-                for (int z = 0; z < numZ; z++) {
-                    Vector3 cubePos(boundsMin.x + x * cubeSize,
-                                   boundsMin.y + y * cubeSize,
-                                   boundsMin.z + z * cubeSize);
-                    cubes.push_back(Cube(cubePos, cubeSize));
+        // Use cube size to determine how many cubes per dimension
+        int cubesPerDim = (int)round(totalSize.x / cubeSize); // Should be power of 2 from LOD calc
+        
+        // Recalculate actual cube size to fit exactly
+        float actualCubeSize = totalSize.x / cubesPerDim; // Assume cubic
+        
+        Vector3 startPos = boundsMin;
+        
+        for (int x = 0; x < cubesPerDim; x++) {
+            for (int y = 0; y < cubesPerDim; y++) {
+                for (int z = 0; z < cubesPerDim; z++) {
+                    Vector3 cubePos = startPos + Vector3(x * actualCubeSize, y * actualCubeSize, z * actualCubeSize);
+                    cubes.push_back(Cube(cubePos, actualCubeSize));
                 }
             }
         }
@@ -265,6 +279,7 @@ private:
         auto start = std::chrono::high_resolution_clock::now();
         
         std::vector<Cube> candidateCubes = subdivideVolume(boundsMin, boundsMax, cubeSize);
+        
 #ifdef CULL_CUBES
         std::vector<Cube> activeCubes = cullEmptyCubes(candidateCubes, isolevel);
 #else
@@ -317,6 +332,7 @@ public:
 
         lod = LODCalculator::calculateLOD(center, size, viewpoint);
         
+        // Revert to original bounds calculation approach
         float noisePadding = std::max(0.5f, 0.8f + (8.0f - lod.resolution) * 0.1f);
         Vector3 paddedSize = size + Vector3(noisePadding, noisePadding, noisePadding);
         
