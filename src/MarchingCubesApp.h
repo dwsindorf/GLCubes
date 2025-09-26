@@ -57,7 +57,10 @@ class MainFrame : public wxFrame
     wxSlider *m_isoValue;
     wxSpinCtrl *m_resolution;
     wxBoxSizer *m_topSizer;
-    wxChoice *m_sceneType;
+    wxChoice *m_sceneType;    
+    wxTextCtrl *m_buildTime;
+    wxTextCtrl *m_memoryUsage;
+    wxTextCtrl *m_triangleCount;
     GLCanvas *m_canvas;
 
 public:
@@ -82,6 +85,7 @@ public:
     void OnUpdateSmoothNormals(wxUpdateUIEvent& event);
 
     void StartTimer();
+    void UpdatePerformanceStats(double timeSeconds, size_t memoryMB, size_t triangles);
 
 private:
     DECLARE_EVENT_TABLE()
@@ -167,28 +171,27 @@ class GLCanvas : public wxGLCanvas
     void SetupLighting();
     void SetupViewport(int width, int height);
     void CreateCube();
-    void CreateMarchingCubesMesh();
     void ConvertMarchingCubesTriangles(const std::vector<Triangle>& mcTriangles);
     void RenderMesh();
     void CalculateFrameRate();
+    void generateTerrainGrid();
+    float calculateTerrainCubeSize(float distance, float targetScreenSize);
+    void updatePerformanceDisplay(long buildTimeMs, size_t triangleCount);
+    Vector3 getOpenGLCameraPosition();
 
 public:
     int m_timerInterval;
     bool m_running;
     
 public:
-    enum SceneType {
-        SINGLE_OBJECT,
-        MULTIPLE_OBJECTS,
-        CUSTOM_SCENE
-    };
  
-    SceneType m_type;
+    MarchingCubes::SceneType m_type;
 
-    void SetSceneType(SceneType type);
+    void SetSceneType(MarchingCubes::SceneType type);
     void CreateSingleObjectScene();
     void CreateMultiObjectScene();
-    void CreateCustomScene();
+    void CreateGridScene();
+    void CreateTerrainScene();
     void MakeDisplayList();
     void RebuildScene();
 

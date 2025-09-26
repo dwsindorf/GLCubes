@@ -64,32 +64,65 @@ float noisySphere(float x, float y, float z) {
     return baseSphere + noiseValue;
 }
 
+float terrain(float x, float y, float z) {
+    // Generate consistent terrain height regardless of patch
+    static PerlinNoise terrainNoise(12345);
+    
+    // Multi-octave terrain generation
+    float height = 0;
+    float scale = 0.2f;  // Terrain frequency
+    float amplitude = 3.0f;
+    
+    height += terrainNoise.octaveNoise(x * scale, 0, z * scale, 6, 0.7f) * amplitude;
+    
+    // Return signed distance: positive above surface, negative below
+    return height - y;
+}
+
+float terrain3D(float x, float y, float z) {
+    static PerlinNoise noise1(12345);
+    static PerlinNoise noise2(67890);
+    
+    // Reduced complexity - fewer octaves and layers
+    float scale1 = 0.3f;
+    float scale2 = 0.8f;
+    
+    // Simpler terrain with fewer octaves
+    float terrain = noise1.octaveNoise(x * scale1, y * scale1 * 0.2f, z * scale1, 2, 0.5f) * 2.0f; // Reduced from 4 octaves to 2
+    float caves = noise2.octaveNoise(x * scale2, y * scale2, z * scale2, 4, 0.3f) * 1.0f; // Reduced from 3 octaves to 1
+    
+    float density = terrain + caves;
+    density += (1.0f - y) * 0.5f;
+    
+    return density;
+}
 // Static variable definitions
 SurfaceFunction MarchingCubes::field = &noisySphere;
 FastVertexCache MarchingCubes::cache;
 FastVertexCache* MarchingCubes::activeCachePtr = &MarchingCubes::cache;
-MarchingCubes::FieldType MarchingCubes::type = INIT;
+MarchingCubes::FieldType MarchingCubes::field_type = INIT;
+MarchingCubes::SceneType MarchingCubes::scene_type = SINGLE_OBJECT;
 Vector3 MarchingCubes::currentObjectCenter;
 bool MarchingCubes::useSmoothedNormals = false;
 float MarchingCubes::baseResolution=8.0f;
 
 void MarchingCubes::setField(FieldType newtype) {
-    if(newtype != type) {
-        switch(newtype) {
-        case MarchingCubes::SPHERE:
-            field = sphere;
-            break;
-        case MarchingCubes::CUBE:
-            field = cube;
-            break;
-        default:
-        case MarchingCubes::NOISE:
-            field = noisySphere;
-            break;
-        }
-     }
+    switch(newtype) {
+    case MarchingCubes::SPHERE:
+        field = sphere;
+        break;
+    case MarchingCubes::CUBE:
+        field = cube;
+        break;
+    case MarchingCubes::TERRAIN:
+        field = terrain3D;
+        break;
+    default:
+    case MarchingCubes::NOISE:
+        field = noisySphere;
+        break;
+    }
 }
-
 Vector3 MarchingCubes::interpolateVertex(const Vector3& p1, const Vector3& p2, float val1, float val2, float isolevel) {
     if (std::abs(isolevel - val1) < 0.00001f) return p1;
     if (std::abs(isolevel - val2) < 0.00001f) return p2;

@@ -109,9 +109,16 @@ public:
     static Vector3 currentObjectCenter;
     
     enum FieldType {
-        SPHERE, NOISE, CUBE, INIT
+        SPHERE, NOISE, CUBE, TERRAIN, INIT
     };
-    static FieldType type;
+    enum SceneType {
+        SINGLE_OBJECT,
+        MULTIPLE_OBJECTS,
+        CUSTOM_SCENE
+    };
+
+    static FieldType field_type;
+    static SceneType scene_type;
 
     static SurfaceFunction field;
     static FastVertexCache cache;
@@ -161,15 +168,27 @@ public:
 	    float cubeSize = 0.25f;
 	    float referenceDistance = 5.0f;
 	    
-	    // Use the baseResolution directly as before, just with the UI control
+	    // Use baseResolution directly in the original formula
 	    int resolution = (int)(MarchingCubes::baseResolution * referenceDistance / distance);
-	    resolution = std::max(2, std::min(16, resolution));
+	    int new_resolution=resolution;
+	    if (MarchingCubes::scene_type == MarchingCubes::CUSTOM_SCENE) {
+			std::cout<<" TERRAIN LOD"<<std::endl;
+			new_resolution= std::max(1, std::min(2, resolution)); // Much lower cap for terrain
+		} else {
+			std::cout<<" SINGLE OBJECT LOD"<<std::endl;
+			new_resolution = std::max(2, std::min(32, resolution)); // Normal cap for other modes
+		}
 	    
-	    float voxelSize = cubeSize / resolution;
+	    //resolution = std::max(2, std::min(32, resolution));
+	    
+	    std::cout << "Distance: " << distance << " Resolution base: " << MarchingCubes::baseResolution 
+	                  << "  calc:" << resolution << " set:"<<new_resolution<<std::endl;
+	    
+	    float voxelSize = cubeSize / new_resolution;
 
 	    LODParameters lod;
 	    lod.cubeSize = cubeSize;
-	    lod.resolution = resolution;
+	    lod.resolution = new_resolution;
 	    lod.effectiveDetail = voxelSize;
 
 	    return lod;
@@ -190,6 +209,7 @@ private:
     FastVertexCache cache;
 
     struct ObjectStats {
+        int totalMemory = 0;
         int totalCubes = 0;
         int culledCubes = 0;
         int totalVoxels = 0;
@@ -205,8 +225,6 @@ private:
         int savetime = 0;
     };
     
-    ObjectStats stats;
-    LODParameters lod;
 
     std::vector<Cube> subdivideVolume(const Vector3& boundsMin, const Vector3& boundsMax, float cubeSize) {
         std::vector<Cube> cubes;
@@ -311,6 +329,9 @@ private:
     }
 
 public:
+    ObjectStats stats;
+    LODParameters lod;
+
     MarchingCubesObject(Vector3 pos, Vector3 sz, std::string nm) 
         : center(pos), size(sz), name(nm) {}
 
@@ -349,6 +370,7 @@ public:
         auto duration = std::chrono::duration_cast<std::chrono::microseconds>(endTime - startTime);
         stats.runtime = duration.count();
         stats.trianglesGenerated = triangles.size();
+        stats.totalMemory = getCacheSize()*12;;
         
         return triangles;
     }
@@ -555,7 +577,13 @@ public:
 
 class MarchingCubesScene {
 private:
-    std::vector<MarchingCubesObject*> objects;
+	struct ScenePerformanceStats {
+	    double totalBuildTime = 0.0;
+	    size_t totalMemoryMB = 0;
+	    int totalTriangles = 0;
+	    int totalObjects = 0;
+	};
+	std::vector<MarchingCubesObject*> objects;
     Vector3 viewpoint;
     std::vector<Vector3> markers;
     
@@ -732,6 +760,19 @@ public:
             std::cout << " with smooth normals";
         }
         std::cout << " to " << filename << std::endl;
+    }
+    ScenePerformanceStats getPerformanceStats() {
+        ScenePerformanceStats sceneStats;
+        
+        for (auto obj : objects) {
+            // Access the public ObjectStats
+            sceneStats.totalBuildTime += obj->stats.runtime / 1e6; // Convert microseconds to seconds
+            sceneStats.totalMemoryMB += obj->stats.totalMemory;
+            sceneStats.totalTriangles += obj->stats.trianglesGenerated;
+        }
+        sceneStats.totalObjects = objects.size();
+        
+        return sceneStats;
     }
 };
 

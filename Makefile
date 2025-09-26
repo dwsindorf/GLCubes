@@ -74,7 +74,7 @@ help:
 #################
 # Dependencies - objects in current dir, sources in src/
 #################
-MarchingCubesApp.o: $(SRCDIR)/MarchingCubesApp.cpp $(SRCDIR)/MarchingCubesApp.h
+MarchingCubesApp.o: $(SRCDIR)/MarchingCubesApp.cpp $(SRCDIR)/MarchingCubesApp.h $(SRCDIR)/MarchingCubes.h $(SRCDIR)/PerlinNoise.h
 MarchingCubes.o: $(SRCDIR)/MarchingCubes.cpp $(SRCDIR)/MarchingCubes.h $(SRCDIR)/Vector3.h $(SRCDIR)/PerlinNoise.h
 CubeTables.o: $(SRCDIR)/CubeTables.cpp $(SRCDIR)/MarchingCubes.h
 PerlinNoise.o: $(SRCDIR)/PerlinNoise.cpp $(SRCDIR)/PerlinNoise.h

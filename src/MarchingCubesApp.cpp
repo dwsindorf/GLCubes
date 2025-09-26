@@ -89,6 +89,32 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     m_smoothNormals = new wxCheckBox(this, ID_SMOOTH_NORMALS, _T("Smooth"), 
         wxDefaultPosition, wxSize(70, 25));
     
+    // Third row - Performance monitoring
+    wxBoxSizer *perfRowSizer = new wxBoxSizer(wxHORIZONTAL);
+
+    wxStaticText *timeLabel = new wxStaticText(this, -1, _T("Build Time:"));
+    m_buildTime = new wxTextCtrl(this, -1, _T("0.0s"), 
+        wxDefaultPosition, wxSize(80, 25), wxTE_READONLY);
+
+    wxStaticText *memLabel = new wxStaticText(this, -1, _T("Memory:"));
+    m_memoryUsage = new wxTextCtrl(this, -1, _T("0 MB"), 
+        wxDefaultPosition, wxSize(80, 25), wxTE_READONLY);
+
+    wxStaticText *triLabel = new wxStaticText(this, -1, _T("Triangles:"));
+    m_triangleCount = new wxTextCtrl(this, -1, _T("0"), 
+        wxDefaultPosition, wxSize(80, 25), wxTE_READONLY);
+
+    // Layout performance row
+    perfRowSizer->Add(timeLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    perfRowSizer->Add(m_buildTime, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    perfRowSizer->Add(memLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    perfRowSizer->Add(m_memoryUsage, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    perfRowSizer->Add(triLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    perfRowSizer->Add(m_triangleCount, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+
+    // Add to main layout
+   // mainControlSizer->Add(perfRowSizer, 0, wxEXPAND | wxALL, 5);
+    
     m_start = new wxButton(this, ID_START, _T("Start"), 
         wxDefaultPosition, wxSize(60, 25));
     
@@ -98,6 +124,7 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     topRowSizer->Add(m_wireframe, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     topRowSizer->Add(m_lighting, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     topRowSizer->Add(m_smoothNormals, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    topRowSizer->Add(perfRowSizer, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     topRowSizer->AddStretchSpacer();
     topRowSizer->Add(m_start, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
 
@@ -119,7 +146,8 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     m_fieldType->Append(_T("Sphere"));
     m_fieldType->Append(_T("Cube"));
     m_fieldType->Append(_T("Noisy Sphere"));
-    m_fieldType->SetSelection(2); // Default to noisy sphere
+    m_fieldType->Append(_T("Terrain"));
+    m_fieldType->SetSelection(2);
     
     // ISO value slider
     wxStaticText *isoLabel = new wxStaticText(this, -1, _T("ISO:"));
@@ -129,7 +157,7 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     // Resolution control
     wxStaticText *resLabel = new wxStaticText(this, -1, _T("Detail:"));
     m_resolution = new wxSpinCtrl(this, ID_RESOLUTION, _T("8"), 
-        wxDefaultPosition, wxSize(60, 25), wxSP_ARROW_KEYS, 4, 16, 8);
+        wxDefaultPosition, wxSize(60, 25), wxSP_ARROW_KEYS, 4, 32, 8);
     
     // Generate and save buttons
     m_generateMesh = new wxButton(this, ID_GENERATE_MESH, _T("Generate"), 
@@ -166,10 +194,16 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     
     // Initialize with MarchingCubes mesh
     m_canvas->UseMarchingCubes(true);
-    m_canvas->GenerateMarchingCubesMesh();
-    m_canvas->SetSceneType(GLCanvas::SINGLE_OBJECT);
+    //m_canvas->GenerateMarchingCubesMesh();
+    m_canvas->SetSceneType(MarchingCubes::SINGLE_OBJECT);
+    m_canvas->RebuildScene();
 }
 
+void MainFrame::UpdatePerformanceStats(double timeSeconds, size_t memoryMB, size_t triangles) {
+    m_buildTime->SetValue(wxString::Format(_T("%.1f s"), timeSeconds));
+    m_memoryUsage->SetValue(wxString::Format(_T("%.1f MB"), memoryMB/1.0e6));
+    m_triangleCount->SetValue(wxString::Format(_T("%.1f k"), triangles/1.0e3));
+}
 void MainFrame::OnExit(wxCommandEvent& WXUNUSED(event))
 {
     Close(true);
@@ -226,34 +260,34 @@ void MainFrame::OnSmoothNormals(wxCommandEvent& event)
 {
     m_canvas->SetSmoothNormals(event.IsChecked());
     m_canvas->RebuildScene();
-    m_canvas->GenerateMarchingCubesMesh(); // Regenerate with new normal setting
     m_canvas->Refresh();
 }
 
 void MainFrame::OnFieldType(wxCommandEvent& event)
 {
-    MarchingCubes::FieldType type;
-    switch (event.GetSelection())
-    {
-        case 0: type = MarchingCubes::SPHERE; break;
-        case 1: type = MarchingCubes::CUBE; break;
-        case 2: 
-        default: type = MarchingCubes::NOISE; break;
-    }
+   MarchingCubes::FieldType type;
+	switch (event.GetSelection())
+	{
+		case 0: type = MarchingCubes::SPHERE; break;
+		case 1: type = MarchingCubes::CUBE; break;
+		case 2: type = MarchingCubes::NOISE; break;
+		case 3: type = MarchingCubes::TERRAIN; break;
+		default: type = MarchingCubes::NOISE; break;
+	}
+
     m_canvas->SetFieldType(type);
     m_canvas->RebuildScene();
-    m_canvas->GenerateMarchingCubesMesh();
     m_canvas->Refresh();
 }
 void MainFrame::OnSceneType(wxCommandEvent& event)
 {
-    GLCanvas::SceneType type;
+	MarchingCubes::SceneType type;
     switch (event.GetSelection())
     {
         default:
-        case 0: type = GLCanvas::SINGLE_OBJECT; break;
-        case 1: type = GLCanvas::MULTIPLE_OBJECTS; break;
-        case 2: type = GLCanvas::CUSTOM_SCENE; break;
+        case 0: type = MarchingCubes::SINGLE_OBJECT; break;
+        case 1: type = MarchingCubes::MULTIPLE_OBJECTS; break;
+        case 2: type = MarchingCubes::CUSTOM_SCENE; break;
     }
     m_canvas->SetSceneType(type);
     m_canvas->MakeDisplayList();
@@ -387,14 +421,15 @@ void GLCanvas::InitGL()
     SetCurrent(*m_context);
     
     // Set clear color
-    glClearColor(0.2f, 0.2f, 0.3f, 1.0f);
+    glClearColor(0.4f, 0.5f, 0.7f, 1.0f);
     
     // Enable depth testing
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     
     // Enable back face culling
-    glDisable(GL_CULL_FACE);
+    //glDisable(GL_CULL_FACE);
+    glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     
     // Setup lighting
@@ -452,7 +487,7 @@ void GLCanvas::SetupViewport(int width, int height)
     glLoadIdentity();
     
     GLfloat aspect = (GLfloat)height / (GLfloat)width;
-    glFrustum(-1.0 * m_zoom, 1.0 * m_zoom, -aspect * m_zoom, aspect * m_zoom, 5.0, 100.0);
+    glFrustum(-1.0 * m_zoom, 1.0 * m_zoom, -aspect * m_zoom, aspect * m_zoom, 1.0, 100.0);
     
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
@@ -550,11 +585,6 @@ void GLCanvas::CreateCube()
     }
 }
 
-void GLCanvas::CreateMarchingCubesMesh()
-{
-	//CreateSingleObjectScene();
-}
-
 void GLCanvas::ConvertMarchingCubesTriangles(const std::vector<Triangle>& mcTriangles)
 {
     m_marchingCubesMesh.clear();
@@ -637,22 +667,24 @@ void GLCanvas::SetSmoothNormals(bool smooth)
 void GLCanvas::SetFieldType(MarchingCubes::FieldType type)
 {
     m_fieldType = type;
+	MarchingCubes::field_type=m_fieldType;
 }
 
 void GLCanvas::SetIsoValue(float value)
 {
     m_isoValue = value;
     RebuildScene();
-    GenerateMarchingCubesMesh();  // Add this line
 }
 
 void GLCanvas::SetResolution(int resolution)
 {
 	m_baseResolution = (float)resolution;
+    MarchingCubes::baseResolution = m_baseResolution;
+
     RebuildScene();
-    GenerateMarchingCubesMesh();  // Add this line
     // Note: Resolution changes require mesh regeneration
 }
+
 
 void GLCanvas::GenerateMarchingCubesMesh()
 {
@@ -687,27 +719,40 @@ void GLCanvas::UseMarchingCubes(bool use)
     MakeDisplayList();
 }
 
-void GLCanvas::SetSceneType(SceneType type)
+void GLCanvas::SetSceneType(MarchingCubes::SceneType type)
 {
 	m_type=type;
+	MarchingCubes::scene_type=m_type;
 	RebuildScene();
 }
 
 void GLCanvas::RebuildScene()
 {
+    auto startTime = std::chrono::high_resolution_clock::now();
+
     switch(m_type) {
-        case SINGLE_OBJECT:
+        case MarchingCubes::SINGLE_OBJECT:
         	std::cout<<"Single Object"<<std::endl;
             CreateSingleObjectScene();
             break;
-        case MULTIPLE_OBJECTS:
+        case MarchingCubes::MULTIPLE_OBJECTS:
         	std::cout<<"Multiple Objects"<<std::endl;
             CreateMultiObjectScene();
             break;
-        case CUSTOM_SCENE:
-            CreateCustomScene();
+        case MarchingCubes::CUSTOM_SCENE:
+        	if(MarchingCubes::field_type==MarchingCubes::TERRAIN)
+            	CreateTerrainScene();
+        	else
+        		CreateGridScene();
             break;
     }
+    GenerateMarchingCubesMesh();  // Add this line
+    auto endTime = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime);
+     
+     // Update performance display
+    updatePerformanceDisplay(duration.count(), m_marchingCubesMesh.size());
+ 
 }
 void GLCanvas::CreateSingleObjectScene()
 {
@@ -715,12 +760,10 @@ void GLCanvas::CreateSingleObjectScene()
     
     MarchingCubes::setField(m_fieldType);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
-    MarchingCubes::baseResolution = m_baseResolution;
     
     m_scene.reset(new MarchingCubesScene());
     m_scene->setViewpoint(Vector3(0, 0, 12));
     
-    // Single centered object
     m_scene->addObject(Vector3(0, 0, -2), Vector3(4, 4, 4), "main_object");
     
     auto mcTriangles = m_scene->generateScene(true);
@@ -728,14 +771,12 @@ void GLCanvas::CreateSingleObjectScene()
     
     cout << "Single object: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
-
 void GLCanvas::CreateMultiObjectScene()
 {
     cout << "Creating multi-object scene..." << endl;
     
     MarchingCubes::setField(m_fieldType);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
-    MarchingCubes::baseResolution = m_baseResolution;
     
     m_scene.reset(new MarchingCubesScene());
     m_scene->setViewpoint(Vector3(0, 0, 8));
@@ -755,7 +796,7 @@ void GLCanvas::CreateMultiObjectScene()
     cout << "Multi-object scene: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
 
-void GLCanvas::CreateCustomScene()
+void GLCanvas::CreateGridScene()
 {
     cout << "Creating custom scene..." << endl;
     
@@ -783,6 +824,94 @@ void GLCanvas::CreateCustomScene()
     
     cout << "Custom grid scene: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
+void GLCanvas::CreateTerrainScene()
+{
+    cout << "Creating terrain grid scene..." << endl;
+    
+    // Force terrain field for grid scene only
+    MarchingCubes::setField(MarchingCubes::TERRAIN);
+    MarchingCubes::useSmoothedNormals = m_smoothNormals;
+    
+    m_scene.reset(new MarchingCubesScene());
+    m_scene->setViewpoint(Vector3(0, 2, 0)); // Eye level for terrain
+    
+    generateTerrainGrid();
+    
+    auto mcTriangles = m_scene->generateScene(true);
+    ConvertMarchingCubesTriangles(mcTriangles);
+    
+    cout << "Terrain grid: " << m_marchingCubesMesh.size() << " triangles" << endl;
+}
+float GLCanvas::calculateTerrainCubeSize(float distance, float targetScreenSize) {
+    // Perspective projection: screen size = world size / distance
+    // So: world size = screen size * distance
+    float worldSize = targetScreenSize * distance * 0.1f; // Scale factor
+    
+    // Clamp to reasonable bounds
+    return std::max(0.5f, std::min(8.0f, worldSize));
+}
+
+Vector3 GLCanvas::getOpenGLCameraPosition() {
+    // Calculate camera position from your OpenGL transformation matrices
+    // This is a simplified version - you'd need to extract from your actual view matrix
+    float distance = 15.0f; // Your camera distance
+    float radX = m_viewRotX * M_PI / 180.0f;
+    float radY = m_viewRotY * M_PI / 180.0f;
+    
+    return Vector3(
+        distance * sin(radY) * cos(radX),
+        distance * sin(radX),
+        distance * cos(radY) * cos(radX)
+    );
+}
+void GLCanvas::generateTerrainGrid() {
+    Vector3 viewpoint = getOpenGLCameraPosition();
+    
+    // Reduced terrain parameters for performance
+    float patchSize = 6.0f;     // Larger patches
+    float overlapRatio = 0.1f;  // Less overlap
+    int gridRadius = 4;         // Smaller grid: 9x9 instead of 17x17
+    
+    float spacing = patchSize * (1.0f - overlapRatio);
+    
+    for (int x = -gridRadius; x <= gridRadius; x++) {
+        for (int z = -gridRadius; z <= gridRadius; z++) {
+            Vector3 patchCenter(
+                viewpoint.x + x * spacing,
+                0.0f,
+                viewpoint.z + z * spacing
+            );
+            
+            // Simpler distance calculation
+            float distance = std::max(abs(x), abs(z)) + 1.0f;
+            float scaledPatchSize = patchSize * (1.0f + distance * 0.2f);
+            
+            Vector3 size(scaledPatchSize, scaledPatchSize * 0.6f, scaledPatchSize);
+            
+            wxString name = wxString::Format("patch_%d_%d", x, z);
+            m_scene->addObject(patchCenter, size, std::string(name.mb_str()));
+        }
+    }
+    
+    std::cout << "Generated " << ((2*gridRadius+1) * (2*gridRadius+1)) << " terrain patches" << std::endl;
+}
+void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) {
+    double buildTimeSeconds = buildTimeMs / 1000.0;
+    size_t memoryMB = 0;
+    
+    if (m_scene) {
+        auto sceneStats = m_scene->getPerformanceStats();
+        buildTimeSeconds = sceneStats.totalBuildTime; // Use actual build time from objects
+        memoryMB = sceneStats.totalMemoryMB;
+        triangleCount = sceneStats.totalTriangles; // Use actual triangle count
+    }
+    
+    MainFrame* parent = dynamic_cast<MainFrame*>(GetParent());
+    if (parent) {
+        parent->UpdatePerformanceStats(buildTimeSeconds, memoryMB, triangleCount);
+    }
+}
+
 void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 {
     wxPaintDC dc(this);
