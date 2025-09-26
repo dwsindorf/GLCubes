@@ -19,7 +19,7 @@
 #endif
 
 #define CULL_CUBES
-#define PRINT_STATS
+//#define PRINT_STATS
 #define CULL_FLOATERS
 
 class MarchingCubes;
@@ -172,18 +172,19 @@ public:
 	    int resolution = (int)(MarchingCubes::baseResolution * referenceDistance / distance);
 	    int new_resolution=resolution;
 	    if (MarchingCubes::scene_type == MarchingCubes::CUSTOM_SCENE) {
-			std::cout<<" TERRAIN LOD"<<std::endl;
+			//std::cout<<" TERRAIN LOD"<<std::endl;
 			new_resolution= std::max(1, std::min(2, resolution)); // Much lower cap for terrain
 		} else {
-			std::cout<<" SINGLE OBJECT LOD"<<std::endl;
+			//std::cout<<" SINGLE OBJECT LOD"<<std::endl;
 			new_resolution = std::max(2, std::min(32, resolution)); // Normal cap for other modes
 		}
 	    
 	    //resolution = std::max(2, std::min(32, resolution));
-	    
+
+#ifdef PRINT_STATS
 	    std::cout << "Distance: " << distance << " Resolution base: " << MarchingCubes::baseResolution 
 	                  << "  calc:" << resolution << " set:"<<new_resolution<<std::endl;
-	    
+#endif	    
 	    float voxelSize = cubeSize / new_resolution;
 
 	    LODParameters lod;

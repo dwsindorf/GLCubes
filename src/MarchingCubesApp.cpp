@@ -756,7 +756,7 @@ void GLCanvas::RebuildScene()
 }
 void GLCanvas::CreateSingleObjectScene()
 {
-    cout << "Creating single object scene..." << endl;
+    //cout << "Creating single object scene..." << endl;
     
     MarchingCubes::setField(m_fieldType);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
@@ -769,11 +769,11 @@ void GLCanvas::CreateSingleObjectScene()
     auto mcTriangles = m_scene->generateScene(true);
     ConvertMarchingCubesTriangles(mcTriangles);
     
-    cout << "Single object: " << m_marchingCubesMesh.size() << " triangles" << endl;
+    //cout << "Single object: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
 void GLCanvas::CreateMultiObjectScene()
 {
-    cout << "Creating multi-object scene..." << endl;
+    //cout << "Creating multi-object scene..." << endl;
     
     MarchingCubes::setField(m_fieldType);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
@@ -793,12 +793,12 @@ void GLCanvas::CreateMultiObjectScene()
     auto mcTriangles = m_scene->generateScene(true);
     ConvertMarchingCubesTriangles(mcTriangles);
     
-    cout << "Multi-object scene: " << m_marchingCubesMesh.size() << " triangles" << endl;
+    //cout << "Multi-object scene: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
 
 void GLCanvas::CreateGridScene()
 {
-    cout << "Creating custom scene..." << endl;
+    //cout << "Creating custom scene..." << endl;
     
     MarchingCubes::setField(m_fieldType);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
@@ -822,7 +822,7 @@ void GLCanvas::CreateGridScene()
     auto mcTriangles = m_scene->generateScene(true);
     ConvertMarchingCubesTriangles(mcTriangles);
     
-    cout << "Custom grid scene: " << m_marchingCubesMesh.size() << " triangles" << endl;
+    //cout << "Custom grid scene: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
 void GLCanvas::CreateTerrainScene()
 {
