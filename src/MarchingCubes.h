@@ -31,6 +31,31 @@ struct Cube {
     Cube(Vector3 pos, float s) : position(pos), size(s) {}
 };
 
+struct ViewFrustum {
+    Vector3 position;
+    Vector3 forward, right, up;
+    float fov, aspect, nearDist, farDist;
+    
+    bool containsPoint(const Vector3& point) const {
+        Vector3 toPoint = point - position;
+        
+        // Check distance
+        float forwardDist = toPoint.x * forward.x + toPoint.y * forward.y + toPoint.z * forward.z;
+        if (forwardDist < nearDist || forwardDist > farDist) return false;
+        
+        // Check horizontal bounds
+        float rightDist = toPoint.x * right.x + toPoint.y * right.y + toPoint.z * right.z;
+        float maxRight = forwardDist * tan(fov * 0.5f) * aspect;
+        if (abs(rightDist) > maxRight) return false;
+        
+        // Check vertical bounds  
+        float upDist = toPoint.x * up.x + toPoint.y * up.y + toPoint.z * up.z;
+        float maxUp = forwardDist * tan(fov * 0.5f);
+        if (abs(upDist) > maxUp) return false;
+        
+        return true;
+    }
+};
 class FastVertexCache {
 private:
     uint64_t makeKey(float x, float y, float z) {

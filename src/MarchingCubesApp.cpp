@@ -362,11 +362,11 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     : wxGLCanvas(parent, id, pos, size, style | wxFULL_REPAINT_ON_RESIZE, name, attributeList)
 {
     // Initialize view parameters
-    m_viewRotX = 20.0;
-    m_viewRotY = 30.0;
-    m_viewRotZ = 0.0;
-    m_zoom = 1.0;
-    
+    m_viewRotX = 40.0;  // Look down at ~60 degree angle
+	m_viewRotY = 0.0;   // Changed from 30.0  
+	m_viewRotZ = 0.0;
+	m_zoom = 1.0;
+	    
     // Initialize mouse interaction
     m_prevMouseX = m_prevMouseY = 0;
     m_dragging = false;
@@ -833,7 +833,8 @@ void GLCanvas::CreateTerrainScene()
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
     
     m_scene.reset(new MarchingCubesScene());
-    m_scene->setViewpoint(Vector3(0, 2, 0)); // Eye level for terrain
+    //m_scene->setViewpoint(Vector3(0, 2, 0)); // Eye level for terrain
+    m_scene->setViewpoint(Vector3(0, 10, 8)); // Higher Y position for aerial view
     
     generateTerrainGrid();
     
@@ -864,6 +865,7 @@ Vector3 GLCanvas::getOpenGLCameraPosition() {
         distance * cos(radY) * cos(radX)
     );
 }
+#ifdef UNIFORM_GRID
 void GLCanvas::generateTerrainGrid() {
     Vector3 viewpoint = getOpenGLCameraPosition();
     
@@ -895,6 +897,61 @@ void GLCanvas::generateTerrainGrid() {
     
     std::cout << "Generated " << ((2*gridRadius+1) * (2*gridRadius+1)) << " terrain patches" << std::endl;
 }
+#else
+void GLCanvas::generateTerrainGrid() {
+    Vector3 terrainCenter(0, 0, 0);
+    Vector3 cameraPos = getOpenGLCameraPosition();
+    float cameraDistance = cameraPos.length();
+    
+    float patchSize = 3.0f;
+    float maxViewDistance = 20.0f;
+    
+    // Calculate grid size needed to reach the view distance
+    int gridRadius = (int)ceil(maxViewDistance / patchSize) + 2; // +2 for buffer
+    
+    std::cout << "Camera distance: " << cameraDistance << " Grid radius: " << gridRadius << std::endl;
+    
+    int patchesGenerated = 0;
+    int patchesCulled = 0;
+    
+    for (int x = -gridRadius; x <= gridRadius; x++) {
+        for (int z = -gridRadius; z <= gridRadius; z++) {
+            Vector3 patchCenter(terrainCenter.x + x * patchSize, 0.0f, terrainCenter.z + z * patchSize);
+            
+            if (isPatchVisible(patchCenter, cameraPos)) {
+                Vector3 size(patchSize, patchSize * 0.5f, patchSize);
+                wxString name = wxString::Format("patch_%d_%d", x, z);
+                m_scene->addObject(patchCenter, size, std::string(name.mb_str()));
+                patchesGenerated++;
+            } else {
+                patchesCulled++;
+            }
+        }
+    }
+    
+    std::cout << "Generated " << patchesGenerated << " patches, culled " << patchesCulled << std::endl;
+}
+#endif
+bool GLCanvas::isPatchVisible(const Vector3& patchCenter, const Vector3& viewpoint) {
+    Vector3 toCenter = patchCenter - viewpoint;
+    
+    // Square distance culling for consistent horizon
+    if (!(abs(toCenter.x) < 20.0f && abs(toCenter.z) < 20.0f)) {
+        return false;
+    }
+    
+    // Add view direction culling for patches behind camera
+    Vector3 cameraToOrigin = Vector3(0, 0, 0) - viewpoint;
+    Vector3 cameraToOriginNorm = cameraToOrigin.normalize();
+    Vector3 toCenterNorm = toCenter.normalize();
+    
+    // Dot product: positive = in front, negative = behind
+    float dot = cameraToOriginNorm.x * toCenterNorm.x + 
+                cameraToOriginNorm.z * toCenterNorm.z;
+    
+    // Allow wide field of view (about 160 degrees total)
+    return dot > -0.8f;
+}
 void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) {
     double buildTimeSeconds = buildTimeMs / 1000.0;
     size_t memoryMB = 0;
@@ -912,6 +969,55 @@ void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) 
     }
 }
 
+ViewFrustum GLCanvas::getCurrentViewFrustum() {
+    ViewFrustum frustum;
+    
+    // Calculate camera position from your rotation parameters
+    float distance = 15.0f / m_zoom;
+    float radX = -m_viewRotX * M_PI / 180.0f;
+    float radY = m_viewRotY * M_PI / 180.0f;
+    
+    frustum.position = Vector3(
+        distance * sin(radY) * cos(radX),
+        distance * sin(radX), 
+        distance * cos(radY) * cos(radX)
+    );
+    
+    // Calculate view direction vectors
+    frustum.forward = Vector3(0, 0, 0) - frustum.position;
+    frustum.forward = frustum.forward.normalize();
+    
+    frustum.up = Vector3(0, 1, 0);
+    frustum.right = Vector3(
+        frustum.forward.y * frustum.up.z - frustum.forward.z * frustum.up.y,
+        frustum.forward.z * frustum.up.x - frustum.forward.x * frustum.up.z,
+        frustum.forward.x * frustum.up.y - frustum.forward.y * frustum.up.x
+    ).normalize();
+    
+    // Set frustum parameters
+    frustum.fov = 45.0f * M_PI / 180.0f; // Match your glFrustum call
+    frustum.aspect = 1.33f; // You'll need to get actual aspect ratio
+    frustum.nearDist = 5.0f;
+    frustum.farDist = 100.0f;
+    
+    return frustum;
+}
+
+bool GLCanvas::isPatchInFrustum(const Vector3& patchCenter, float patchSize, const ViewFrustum& frustum) {
+    // Simple distance + angle check
+    Vector3 toCenter = patchCenter - frustum.position;
+    float distance = toCenter.length();
+    
+    // Cull by distance
+    if (distance > 25.0f) return false; // Adjust max distance
+    
+    // Cull by angle from view direction  
+    Vector3 toCenterNorm = toCenter.normalize();
+    float dot = toCenterNorm.x * frustum.forward.x + toCenterNorm.y * frustum.forward.y + toCenterNorm.z * frustum.forward.z;
+    float angle = acos(dot);
+    
+    return angle < 70.0f * M_PI / 180.0f; // ~70 degree field of view
+}
 void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 {
     wxPaintDC dc(this);

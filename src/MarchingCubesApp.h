@@ -178,6 +178,9 @@ class GLCanvas : public wxGLCanvas
     float calculateTerrainCubeSize(float distance, float targetScreenSize);
     void updatePerformanceDisplay(long buildTimeMs, size_t triangleCount);
     Vector3 getOpenGLCameraPosition();
+    bool isPatchInFrustum(const Vector3& patchCenter, float patchSize, const ViewFrustum& frustum);
+    ViewFrustum getCurrentViewFrustum();
+    bool isPatchVisible(const Vector3& patchCenter, const Vector3& viewpoint);
 
 public:
     int m_timerInterval;

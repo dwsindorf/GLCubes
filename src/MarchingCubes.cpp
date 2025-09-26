@@ -80,6 +80,7 @@ float terrain(float x, float y, float z) {
 }
 
 float terrain3D(float x, float y, float z) {
+	
     static PerlinNoise noise1(12345);
     static PerlinNoise noise2(67890);
     
@@ -91,7 +92,7 @@ float terrain3D(float x, float y, float z) {
     float terrain = noise1.octaveNoise(x * scale1, y * scale1 * 0.2f, z * scale1, 2, 0.5f) * 2.0f; // Reduced from 4 octaves to 2
     float caves = noise2.octaveNoise(x * scale2, y * scale2, z * scale2, 4, 0.3f) * 1.0f; // Reduced from 3 octaves to 1
     
-    float density = terrain + caves;
+    float density = 0.5*terrain + caves;
     density += (1.0f - y) * 0.5f;
     
     return density;
