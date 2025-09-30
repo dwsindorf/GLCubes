@@ -403,6 +403,9 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     // Initialize running state
     m_running = false;
     m_timerInterval = 16; // ~60 FPS
+    
+    m_lastTerrainViewpoint = Vector3(0, 0, 0);
+    m_terrainUpdateThreshold = 3.0f;
 }
 
 GLCanvas::~GLCanvas()
@@ -487,47 +490,72 @@ void GLCanvas::SetupViewport(int width, int height)
     glLoadIdentity();
     
     GLfloat aspect = (GLfloat)height / (GLfloat)width;
-    glFrustum(-1.0 * m_zoom, 1.0 * m_zoom, -aspect * m_zoom, aspect * m_zoom, 1.0, 100.0);
+    
+    if (m_cameraMode == FPS) {
+        // FPS mode - standard perspective
+        gluPerspective(60.0, 1.0/aspect, 0.1, 200.0);
+    } else {
+        // Orbital mode - frustum
+        glFrustum(-1.0 * m_zoom, 1.0 * m_zoom, -aspect * m_zoom, aspect * m_zoom, 1.0, 100.0);
+    }
     
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
-    glTranslatef(0.0f, 0.0f, -15.0f);
+    
+    // Don't apply any transformations here - let OnPaint handle it
 }
 
+void GLCanvas::cullInvisiblePatches(const std::set<std::pair<int,int>>& desiredPatches) {
+    // This requires modifying MarchingCubesScene to allow removing objects
+    // For now, we'll regenerate the entire scene
+    // A full implementation would track and selectively remove objects
+}
+
+void GLCanvas::addNewPatches(const std::set<std::pair<int,int>>& desiredPatches) {
+    // Compare desired patches with existing patches
+    // Add only the new ones needed
+}
+
+void GLCanvas::updatePatchLODs(const Vector3& viewpoint) {
+    // Check each patch's distance and recalculate if LOD changed significantly
+    // LOD threshold: regenerate if resolution would change by more than 2 levels
+}
+
+void GLCanvas::initializeTerrainTracking() {
+	m_lastTerrainViewpoint = getOpenGLCameraPosition();
+	m_terrainUpdateThreshold = 3.0f; // Update when camera moves 3 units
+}
+
+
 void GLCanvas::MakeDisplayList() {
-	// Rebuild display list
-	if (m_displayList > 0)
-		glDeleteLists(m_displayList, 1);
+    if (m_displayList > 0)
+        glDeleteLists(m_displayList, 1);
 
-	m_displayList = glGenLists(1);
-	glNewList(m_displayList, GL_COMPILE);
+    m_displayList = glGenLists(1);
+    glNewList(m_displayList, GL_COMPILE);
 
-	glBegin(GL_TRIANGLES);
+    glBegin(GL_TRIANGLES);
 
-	if (m_useMarchingCubes) {
-		for (size_t i = 0; i < m_marchingCubesMesh.size(); i++) {
-			const GLTriangle &tri = m_marchingCubesMesh[i];
-			for (int j = 0; j < 3; j++) {
-				glNormal3f(tri.v[j].nx, tri.v[j].ny, tri.v[j].nz);
-				glVertex3f(tri.v[j].x, tri.v[j].y, tri.v[j].z);
-			}
-		}
-	} else {
-		for (size_t i = 0; i < m_testMesh.size(); i++) {
-			const GLTriangle &tri = m_testMesh[i];
-			for (int j = 0; j < 3; j++) {
-				glNormal3f(tri.v[j].nx, tri.v[j].ny, tri.v[j].nz);
-				glVertex3f(tri.v[j].x, tri.v[j].y, tri.v[j].z);
-			}
-		}
-	}
+    if (m_useMarchingCubes) {
+        for (size_t i = 0; i < m_marchingCubesMesh.size(); i++) {
+            const GLTriangle &tri = m_marchingCubesMesh[i];
+            for (int j = 0; j < 3; j++) {
+                glNormal3f(tri.v[j].nx, tri.v[j].ny, tri.v[j].nz);
+                glVertex3f(tri.v[j].x, tri.v[j].y, tri.v[j].z);
+            }
+        }
+    }
 
-	glEnd();
-	glEndList();
-//    
-//    cout << "Created display list with " 
-//         << (m_useMarchingCubes ? m_marchingCubesMesh.size() : m_testMesh.size()) 
-//         << " triangles" << endl;
+    glEnd();
+    glEndList();
+    
+    std::cout << "Display list created with " << m_marchingCubesMesh.size() << " triangles" << std::endl;
+    
+    // DEBUG: Check first triangle position
+    if (m_marchingCubesMesh.size() > 0) {
+        const GLTriangle& first = m_marchingCubesMesh[0];
+        std::cout << "First triangle vertex: " << first.v[0].x << "," << first.v[0].y << "," << first.v[0].z << std::endl;
+    }
 }
 
 void GLCanvas::CreateCube()
@@ -603,10 +631,9 @@ void GLCanvas::ConvertMarchingCubesTriangles(const std::vector<Triangle>& mcTria
 
 void GLCanvas::RenderMesh()
 {
-    if (m_displayList > 0)
-    {
+    if (m_displayList > 0){
         glCallList(m_displayList);
-    }
+    } 
 }
 
 void GLCanvas::CalculateFrameRate()
@@ -730,6 +757,15 @@ void GLCanvas::RebuildScene()
 {
     auto startTime = std::chrono::high_resolution_clock::now();
 
+    // Set camera mode FIRST based on scene type
+	if (m_type == MarchingCubes::CUSTOM_SCENE && MarchingCubes::field_type == MarchingCubes::TERRAIN) {
+		std::cout<<"MODE=FPS"<<std::endl;
+		m_cameraMode = FPS;
+	} else {
+		std::cout<<"MODE=ORBITAL"<<std::endl;
+		m_cameraMode = ORBITAL;
+	}
+        
     switch(m_type) {
         case MarchingCubes::SINGLE_OBJECT:
         	std::cout<<"Single Object"<<std::endl;
@@ -741,7 +777,7 @@ void GLCanvas::RebuildScene()
             break;
         case MarchingCubes::CUSTOM_SCENE:
         	if(MarchingCubes::field_type==MarchingCubes::TERRAIN)
-            	CreateTerrainScene();
+            	CreateCustomScene();
         	else
         		CreateGridScene();
             break;
@@ -757,7 +793,9 @@ void GLCanvas::RebuildScene()
 void GLCanvas::CreateSingleObjectScene()
 {
     //cout << "Creating single object scene..." << endl;
-    
+
+	m_cameraMode = ORBITAL;
+	
     MarchingCubes::setField(m_fieldType);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
     
@@ -774,7 +812,8 @@ void GLCanvas::CreateSingleObjectScene()
 void GLCanvas::CreateMultiObjectScene()
 {
     //cout << "Creating multi-object scene..." << endl;
-    
+	m_cameraMode = ORBITAL;
+	
     MarchingCubes::setField(m_fieldType);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
     
@@ -799,7 +838,9 @@ void GLCanvas::CreateMultiObjectScene()
 void GLCanvas::CreateGridScene()
 {
     //cout << "Creating custom scene..." << endl;
-    
+ 
+	m_cameraMode = ORBITAL;
+	
     MarchingCubes::setField(m_fieldType);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
     MarchingCubes::baseResolution = m_baseResolution;
@@ -824,22 +865,32 @@ void GLCanvas::CreateGridScene()
     
     //cout << "Custom grid scene: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
-void GLCanvas::CreateTerrainScene()
+void GLCanvas::CreateCustomScene()
 {
     cout << "Creating terrain grid scene..." << endl;
     
-    // Force terrain field for grid scene only
     MarchingCubes::setField(MarchingCubes::TERRAIN);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
+     
+    m_fpsPosition = Vector3(0, 2, 0);  // 2 units above ground, 10 units back
+    m_fpsYaw = 0;
+    m_fpsPitch = -5;  // S
+    m_lastTerrainYaw = m_fpsYaw;    
+    // Force viewport reconfiguration for FPS camera
+    int width, height;
+    GetClientSize(&width, &height);
+    SetCurrent(*m_context);
+    SetupViewport(width, height);
     
     m_scene.reset(new MarchingCubesScene());
-    //m_scene->setViewpoint(Vector3(0, 2, 0)); // Eye level for terrain
-    m_scene->setViewpoint(Vector3(0, 10, 8)); // Higher Y position for aerial view
+    m_scene->setViewpoint(m_fpsPosition);
     
     generateTerrainGrid();
     
     auto mcTriangles = m_scene->generateScene(true);
     ConvertMarchingCubesTriangles(mcTriangles);
+    
+    initializeTerrainTracking();
     
     cout << "Terrain grid: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
@@ -853,17 +904,20 @@ float GLCanvas::calculateTerrainCubeSize(float distance, float targetScreenSize)
 }
 
 Vector3 GLCanvas::getOpenGLCameraPosition() {
-    // Calculate camera position from your OpenGL transformation matrices
-    // This is a simplified version - you'd need to extract from your actual view matrix
-    float distance = 15.0f; // Your camera distance
-    float radX = m_viewRotX * M_PI / 180.0f;
-    float radY = m_viewRotY * M_PI / 180.0f;
-    
-    return Vector3(
-        distance * sin(radY) * cos(radX),
-        distance * sin(radX),
-        distance * cos(radY) * cos(radX)
-    );
+    if (m_cameraMode == FPS) {
+        return m_fpsPosition;
+    } else {
+        // Existing orbital calculation
+        float distance = 15.0f / m_zoom;
+        float radX = m_viewRotX * M_PI / 180.0f;
+        float radY = m_viewRotY * M_PI / 180.0f;
+        
+        return Vector3(
+            distance * sin(radY) * cos(radX),
+            distance * sin(radX),
+            distance * cos(radY) * cos(radX)
+        );
+    }
 }
 #ifdef UNIFORM_GRID
 void GLCanvas::generateTerrainGrid() {
@@ -899,57 +953,88 @@ void GLCanvas::generateTerrainGrid() {
 }
 #else
 void GLCanvas::generateTerrainGrid() {
-    Vector3 terrainCenter(0, 0, 0);
-    Vector3 cameraPos = getOpenGLCameraPosition();
-    float cameraDistance = cameraPos.length();
+    float radYaw = m_fpsYaw * M_PI / 180.0f;
+    float radPitch = m_fpsPitch * M_PI / 180.0f;
     
+    float fovHorizontal = 70.0f * M_PI / 180.0f;
+    float nearDist = 3.0f;
+    float farDist = 50.0f;
     float patchSize = 3.0f;
-    float maxViewDistance = 20.0f;
     
-    // Calculate grid size needed to reach the view distance
-    int gridRadius = (int)ceil(maxViewDistance / patchSize) + 2; // +2 for buffer
+    int patchCount = 0;
+    int depthSteps = 20;
     
-    std::cout << "Camera distance: " << cameraDistance << " Grid radius: " << gridRadius << std::endl;
-    
-    int patchesGenerated = 0;
-    int patchesCulled = 0;
-    
-    for (int x = -gridRadius; x <= gridRadius; x++) {
-        for (int z = -gridRadius; z <= gridRadius; z++) {
-            Vector3 patchCenter(terrainCenter.x + x * patchSize, 0.0f, terrainCenter.z + z * patchSize);
+    // Generate in VIEW SPACE (camera at origin, looking down -Z)
+    for (int d = 0; d < depthSteps; d++) {
+        float t = (float)d / (depthSteps - 1);
+        float dist = nearDist + t * (farDist - nearDist);
+        
+        float width = dist * tan(fovHorizontal / 2.0f) * 1.3f;
+        int patchesAcross = (int)ceil(2.0f * width / patchSize) + 2;
+        
+        for (int w = -patchesAcross/2; w <= patchesAcross/2; w++) {
+            // Patch center in VIEW SPACE (camera coords)
+            Vector3 viewPos(
+                w * patchSize,           // X: left/right
+                0,                        // Y: on ground (will be adjusted)
+                -dist                     // Z: forward is -Z in view space
+            );
             
-            if (isPatchVisible(patchCenter, cameraPos)) {
-                Vector3 size(patchSize, patchSize * 0.5f, patchSize);
-                wxString name = wxString::Format("patch_%d_%d", x, z);
-                m_scene->addObject(patchCenter, size, std::string(name.mb_str()));
-                patchesGenerated++;
-            } else {
-                patchesCulled++;
-            }
+            // Ray from camera through this view position to ground plane
+            // Camera is at (0, cameraHeight, 0) in view space
+            float cameraHeight = m_fpsPosition.y;
+            Vector3 rayDir = viewPos.normalize();
+            
+            // Intersect ray with ground plane (y=0 in world)
+            // We need to find where this view-space ray hits y=0
+            // For now, approximate: view Z maps to ground directly
+            float groundDist = -viewPos.z;  // Distance along ground
+            
+            // Transform view-space position to WORLD space
+            // Rotate by yaw around Y axis
+            float worldX = viewPos.x * cos(radYaw) - viewPos.z * sin(radYaw);
+            float worldZ = viewPos.x * sin(radYaw) + viewPos.z * cos(radYaw);
+            
+            Vector3 worldPos(
+                m_fpsPosition.x + worldX,
+                0,  // Ground level
+                m_fpsPosition.z + worldZ
+            );
+            
+            Vector3 size(patchSize, patchSize * 0.5f, patchSize);
+            wxString name = wxString::Format("patch_%d_%d", d, w);
+            m_scene->addObject(worldPos, size, std::string(name.mb_str()));
+            patchCount++;
         }
     }
     
-    std::cout << "Generated " << patchesGenerated << " patches, culled " << patchesCulled << std::endl;
+    std::cout << "Generated " << patchCount << " view-space patches" << std::endl;
 }
 #endif
 bool GLCanvas::isPatchVisible(const Vector3& patchCenter, const Vector3& viewpoint) {
     Vector3 toCenter = patchCenter - viewpoint;
     
-    // Square distance culling for consistent horizon
+    // Square distance culling
     if (!(abs(toCenter.x) < 20.0f && abs(toCenter.z) < 20.0f)) {
         return false;
     }
     
-    // Add view direction culling for patches behind camera
-    Vector3 cameraToOrigin = Vector3(0, 0, 0) - viewpoint;
-    Vector3 cameraToOriginNorm = cameraToOrigin.normalize();
+    // Calculate actual view direction from current rotations
+    float radX = -m_viewRotX * M_PI / 180.0f;
+    float radY = -m_viewRotY * M_PI / 180.0f;
+    
+    // View direction from rotations (pointing from camera toward scene)
+    Vector3 viewDir(
+        sin(radY) * cos(radX),
+        sin(radX),
+        cos(radY) * cos(radX)
+    );
+    viewDir = viewDir * -1.0f; // Invert since camera orbits around origin
+    
     Vector3 toCenterNorm = toCenter.normalize();
+    float dot = viewDir.x * toCenterNorm.x + viewDir.y * toCenterNorm.y + viewDir.z * toCenterNorm.z;
     
-    // Dot product: positive = in front, negative = behind
-    float dot = cameraToOriginNorm.x * toCenterNorm.x + 
-                cameraToOriginNorm.z * toCenterNorm.z;
-    
-    // Allow wide field of view (about 160 degrees total)
+    // Wide field of view
     return dot > -0.8f;
 }
 void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) {
@@ -969,6 +1054,83 @@ void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) 
     }
 }
 
+void GLCanvas::updateTerrainDynamic() {
+    if (m_type != MarchingCubes::CUSTOM_SCENE || !m_scene) return;
+    
+    Vector3 currentViewpoint = getOpenGLCameraPosition();
+	Vector3 movement = currentViewpoint - m_lastTerrainViewpoint;
+	
+	if (movement.length() < m_terrainUpdateThreshold) {
+		return;
+	}
+	
+	std::cout << "Updating terrain - camera moved " << movement.length() << " units" << std::endl;
+	m_lastTerrainViewpoint = currentViewpoint;
+	
+	// Build set of desired patches
+	std::set<std::string> desiredPatches;
+	
+	// Center terrain horizontally on camera XZ position (not at origin)
+	Vector3 terrainCenter(currentViewpoint.x, 0, currentViewpoint.z);
+	
+	float patchSize = 3.0f;
+	int gridRadius = 9;
+	
+	for (int x = -gridRadius; x <= gridRadius; x++) {
+		for (int z = -gridRadius; z <= gridRadius; z++) {
+			Vector3 patchCenter(terrainCenter.x + x * patchSize, 0.0f, terrainCenter.z + z * patchSize);
+			
+			if (isPatchVisible(patchCenter, currentViewpoint)) {
+				char patchName[64];
+				//sprintf(patchName, "patch_%d_%d", x, z);
+				// Instead of: sprintf(patchName, "patch_%d_%d", x, z);
+				// Use world position rounded to patch size:
+				int worldX = (int)round(patchCenter.x / patchSize);
+				int worldZ = (int)round(patchCenter.z / patchSize);
+				sprintf(patchName, "patch_%d_%d", worldX, worldZ);
+				desiredPatches.insert(std::string(patchName));
+			}
+		}
+	}
+    std::cout << "Desired patches: " << desiredPatches.size() << std::endl;
+    
+    // Get current patches
+    std::vector<std::string> currentPatches = m_scene->getObjectNames();
+    std::cout << "Current patches: " << currentPatches.size() << std::endl;
+    
+    // Remove patches no longer visible
+    int culled = 0;
+    for (const std::string& name : currentPatches) {
+        if (desiredPatches.find(name) == desiredPatches.end()) {
+            std::cout << "Culling: " << name << std::endl;
+            m_scene->removeObject(name);
+            culled++;
+        }
+    }
+    
+    // Add new patches
+    int added = 0;
+    for (const std::string& name : desiredPatches) {
+        if (!m_scene->hasObject(name)) {
+            //std::cout << "Adding: " << name << std::endl;
+            int x = 0, z = 0;
+            if (sscanf(name.c_str(), "patch_%d_%d", &x, &z) == 2) {
+                Vector3 patchCenter(terrainCenter.x + x * patchSize, 0.0f, terrainCenter.z + z * patchSize);
+                Vector3 size(patchSize, patchSize * 0.5f, patchSize);
+                m_scene->addObject(patchCenter, size, name);
+                added++;
+            }
+        }
+    }
+    
+    std::cout << "Terrain update: added " << added << " patches, culled " << culled << " patches" << std::endl;
+    
+    if (added > 0 || culled > 0) {
+        auto mcTriangles = m_scene->generateScene(true);
+        ConvertMarchingCubesTriangles(mcTriangles);
+        MakeDisplayList();
+    }
+}
 ViewFrustum GLCanvas::getCurrentViewFrustum() {
     ViewFrustum frustum;
     
@@ -1021,42 +1183,63 @@ bool GLCanvas::isPatchInFrustum(const Vector3& patchCenter, float patchSize, con
 void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 {
     wxPaintDC dc(this);
-    
     if (!GetContext()) return;
-    
     SetCurrent(*m_context);
     
     static bool initialized = false;
-    if (!initialized)
-    {
+    if (!initialized) {
         InitGL();
         initialized = true;
     }
     
-    // Clear buffers
+    // Single clear at start
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     
-    // Setup modelview matrix
+    // Set projection
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    
+    int width, height;
+    GetClientSize(&width, &height);
+    GLfloat aspect = (GLfloat)width / (GLfloat)height;
+    
+    if (m_cameraMode == FPS) {
+        gluPerspective(60.0, aspect, 0.1, 200.0);
+    } else {
+        GLfloat aspectInv = 1.0f / aspect;
+        glFrustum(-1.0 * m_zoom, 1.0 * m_zoom, -aspectInv * m_zoom, aspectInv * m_zoom, 5.0, 100.0);
+    }
+    
+    // Set modelview
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
-    glTranslatef(0.0f, 0.0f, -15.0f);
     
-    // Apply rotations
-    glRotatef((float)m_viewRotX, 1.0f, 0.0f, 0.0f);
-    glRotatef((float)m_viewRotY, 0.0f, 1.0f, 0.0f);
-    glRotatef((float)m_viewRotZ, 0.0f, 0.0f, 1.0f);
+    if (m_cameraMode == ORBITAL) {
+        glTranslatef(0.0f, 0.0f, -15.0f);
+        glRotatef((float)m_viewRotX, 1.0f, 0.0f, 0.0f);
+        glRotatef((float)m_viewRotY, 0.0f, 1.0f, 0.0f);
+    } else {
+        // FPS camera
+        glRotatef(m_fpsPitch, 1.0f, 0.0f, 0.0f);
+        glRotatef(m_fpsYaw, 0.0f, 1.0f, 0.0f);
+        glTranslatef(-m_fpsPosition.x, -m_fpsPosition.y, -m_fpsPosition.z);
+       //std::cout<<-m_fpsPosition.x<<" "<<-m_fpsPosition.y<<" "<<-m_fpsPosition.z<<" p:"<<m_fpsPitch<<" y:"<<m_fpsYaw<<std::endl;
+    }
     
-    // Set color for non-lit rendering
-    if (!m_lighting)
-        glColor3f(0.7f, 0.7f, 0.9f);
+    // Set rendering state once
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glEnable(GL_CULL_FACE);
+	if (m_lighting)
+		glEnable(GL_LIGHTING);
+	else
+		glDisable(GL_LIGHTING);
     
-    // Render the mesh
+    // Render mesh
     RenderMesh();
     
-    // Swap buffers
     SwapBuffers();
 }
-
 void GLCanvas::OnSize(wxSizeEvent& event)
 {
     wxGLCanvas::OnSize(event);
@@ -1090,8 +1273,48 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
     {
         m_dragging = false;
         ReleaseMouse();
+        
+        if (m_type == MarchingCubes::CUSTOM_SCENE && m_cameraMode == FPS) {
+            float yawChange = abs(m_fpsYaw - m_lastTerrainYaw);
+            
+            // Only regenerate if rotation is significant
+            if (yawChange > 30.0f) {
+                std::cout << "Large rotation (" << yawChange << "°) - regenerating all terrain" << std::endl;
+                
+                m_scene.reset(new MarchingCubesScene());
+                m_scene->setViewpoint(m_fpsPosition);
+                generateTerrainGrid();
+                
+                auto mcTriangles = m_scene->generateScene(true);
+                ConvertMarchingCubesTriangles(mcTriangles);
+                MakeDisplayList();
+                
+                m_lastTerrainYaw = m_fpsYaw;
+            } else {
+                std::cout << "Small rotation (" << yawChange << "°) - keeping existing terrain" << std::endl;
+            }
+        }
+        
+        Refresh();
     }
 }
+/*
+void GLCanvas::OnMouseUp(wxMouseEvent& event)
+{
+    if (m_dragging)
+    {
+        m_dragging = false;
+        ReleaseMouse();
+        
+        // Update terrain after mouse interaction completes
+        if (m_type == MarchingCubes::CUSTOM_SCENE) {
+            updateTerrainDynamic();
+            Refresh();
+        }
+    }
+}
+*/
+
 
 void GLCanvas::OnMouseMove(wxMouseEvent& event)
 {
@@ -1103,14 +1326,22 @@ void GLCanvas::OnMouseMove(wxMouseEvent& event)
         double dx = x - m_prevMouseX;
         double dy = y - m_prevMouseY;
         
-        int width, height;
-        GetClientSize(&width, &height);
-        
-        double thetaY = 360.0 * dx / (double)width;
-        double thetaX = -360.0 * dy / (double)height;
-        
-        m_viewRotX += thetaX;
-        m_viewRotY += thetaY;
+        if (m_cameraMode == ORBITAL) {
+            // Existing orbital camera code
+            int width, height;
+            GetClientSize(&width, &height);
+            
+            double thetaY = 360.0 * dx / (double)width;
+            double thetaX = -360.0 * dy / (double)height;
+            
+            m_viewRotX += thetaX;
+            m_viewRotY += thetaY;
+        } else {
+            // FPS camera rotation
+            m_fpsYaw += dx * 0.3f;
+            m_fpsPitch += dy * 0.3f;
+            m_fpsPitch = std::max(-89.0f, std::min(89.0f, m_fpsPitch)); // Clamp pitch
+        }
         
         m_prevMouseX = x;
         m_prevMouseY = y;

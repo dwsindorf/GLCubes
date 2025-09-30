@@ -127,6 +127,24 @@ struct GLTriangle
 /* OpenGL Canvas Class with MarchingCubes integration */
 class GLCanvas : public wxGLCanvas
 {
+
+	enum CameraMode {
+		ORBITAL,    // Current mode for objects
+		FPS         // First-person for terrain
+	};
+	CameraMode m_cameraMode;
+
+	// FPS camera state
+	Vector3 m_fpsPosition;
+	float m_fpsYaw;      // Horizontal rotation
+	float m_fpsPitch;    // Vertical rotation
+	float m_lastTerrainYaw;
+	struct TerrainPatchKey {
+		int x, z;
+		bool operator<(const TerrainPatchKey &other) const {
+			return (x < other.x) || (x == other.x && z < other.z);
+		}
+	};
     // View parameters
     double m_viewRotX, m_viewRotY, m_viewRotZ;
     double m_zoom;
@@ -162,6 +180,10 @@ class GLCanvas : public wxGLCanvas
     int m_resolution;
     Vector3 m_objectCenter;
     Vector3 m_objectSize;
+ 
+    Vector3 m_lastTerrainViewpoint;
+    float m_terrainUpdateThreshold;
+    std::map<std::pair<int,int>, int> m_patchLODLevels; // Track LOD per patch
     
     // MarchingCubes scene
     std::unique_ptr<MarchingCubesScene> m_scene;
@@ -181,7 +203,10 @@ class GLCanvas : public wxGLCanvas
     bool isPatchInFrustum(const Vector3& patchCenter, float patchSize, const ViewFrustum& frustum);
     ViewFrustum getCurrentViewFrustum();
     bool isPatchVisible(const Vector3& patchCenter, const Vector3& viewpoint);
-
+    void cullInvisiblePatches(const std::set<std::pair<int,int>>& desiredPatches);
+    void updatePatchLODs(const Vector3& viewpoint);
+    void addNewPatches(const std::set<std::pair<int,int>>& desiredPatches);
+    void initializeTerrainTracking();
 public:
     int m_timerInterval;
     bool m_running;
@@ -194,9 +219,10 @@ public:
     void CreateSingleObjectScene();
     void CreateMultiObjectScene();
     void CreateGridScene();
-    void CreateTerrainScene();
+    void CreateCustomScene();
     void MakeDisplayList();
     void RebuildScene();
+    void updateTerrainDynamic();
 
     GLCanvas(wxWindow *parent, wxWindowID id = wxID_ANY,
         const wxPoint& pos = wxDefaultPosition,

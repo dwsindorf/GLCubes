@@ -93,7 +93,7 @@ float terrain3D(float x, float y, float z) {
     float caves = noise2.octaveNoise(x * scale2, y * scale2, z * scale2, 4, 0.3f) * 1.0f; // Reduced from 3 octaves to 1
     
     float density = 0.5*terrain + caves;
-    density += (1.0f - y) * 0.5f;
+   density += (1.0f - y) * 0.5f;
     
     return density;
 }

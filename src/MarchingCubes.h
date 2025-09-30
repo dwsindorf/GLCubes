@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <map>
+#include <set>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -609,9 +610,21 @@ private:
 	    int totalTriangles = 0;
 	    int totalObjects = 0;
 	};
+	 struct PatchInfo {
+	        Vector3 position;
+	        int lodLevel;
+	        MarchingCubesObject* object;
+	};
 	std::vector<MarchingCubesObject*> objects;
+	std::map<std::string, MarchingCubesObject*> objectMap; // Name -> object lookup
     Vector3 viewpoint;
     std::vector<Vector3> markers;
+    
+    std::map<std::pair<int,int>, PatchInfo> activePatches; // Grid coordinates -> patch info
+    Vector3 lastViewpoint;
+    float viewpointChangeThreshold = 2.0f; // Regenerate if camera moves this far
+    void addNewPatches(const std::set<std::pair<int,int>>& desiredPatches);
+
     
     void addMarkerGeometry(FILE* file, const Vector3& position, float size, const std::string& label) {
         fprintf(file, "# %s marker at %f %f %f\n", label.c_str(), position.x, position.y, position.z);
@@ -660,7 +673,12 @@ public:
     }
     
     void addObject(Vector3 center, Vector3 size, std::string name) {
-        objects.push_back(new MarchingCubesObject(center, size, name));
+        // Check if object already exists
+        if (objectMap.find(name) == objectMap.end()) {
+            MarchingCubesObject* obj = new MarchingCubesObject(center, size, name);
+            objects.push_back(obj);
+            objectMap[name] = obj;  // CRITICAL: Add to map for tracking
+        }
     }
     
     void addMarker(Vector3 position, std::string label = "") {
@@ -800,6 +818,28 @@ public:
         
         return sceneStats;
     }
+	void removeObject(const std::string &name) {
+		auto it = objectMap.find(name);
+		if (it != objectMap.end()) {
+			// Remove from objects vector
+			objects.erase(
+					std::remove(objects.begin(), objects.end(), it->second),
+					objects.end());
+			delete it->second;
+			objectMap.erase(it);
+		}
+	}
+	bool hasObject(const std::string &name) const {
+		return objectMap.find(name) != objectMap.end();
+	}
+	// Get all object names
+	std::vector<std::string> getObjectNames() const {
+		std::vector<std::string> names;
+		for (const auto& pair : objectMap) {
+			names.push_back(pair.first);
+		}
+		return names;
+	}
 };
 
 #endif
