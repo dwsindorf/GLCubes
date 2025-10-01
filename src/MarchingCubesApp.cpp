@@ -362,8 +362,9 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     : wxGLCanvas(parent, id, pos, size, style | wxFULL_REPAINT_ON_RESIZE, name, attributeList)
 {
     // Initialize view parameters
-    m_viewRotX = 40.0;  // Look down at ~60 degree angle
-	m_viewRotY = 0.0;   // Changed from 30.0  
+
+	m_viewRotX = 20.0;  // Changed from 40.0 - less downward tilt
+	m_viewRotY = 30.0;  // Add some horizontal rotation for better 3D view
 	m_viewRotZ = 0.0;
 	m_zoom = 1.0;
 	    
@@ -404,8 +405,7 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     m_running = false;
     m_timerInterval = 16; // ~60 FPS
     
-    m_lastTerrainViewpoint = Vector3(0, 0, 0);
-    m_terrainUpdateThreshold = 3.0f;
+
 }
 
 GLCanvas::~GLCanvas()
@@ -505,28 +505,6 @@ void GLCanvas::SetupViewport(int width, int height)
     // Don't apply any transformations here - let OnPaint handle it
 }
 
-void GLCanvas::cullInvisiblePatches(const std::set<std::pair<int,int>>& desiredPatches) {
-    // This requires modifying MarchingCubesScene to allow removing objects
-    // For now, we'll regenerate the entire scene
-    // A full implementation would track and selectively remove objects
-}
-
-void GLCanvas::addNewPatches(const std::set<std::pair<int,int>>& desiredPatches) {
-    // Compare desired patches with existing patches
-    // Add only the new ones needed
-}
-
-void GLCanvas::updatePatchLODs(const Vector3& viewpoint) {
-    // Check each patch's distance and recalculate if LOD changed significantly
-    // LOD threshold: regenerate if resolution would change by more than 2 levels
-}
-
-void GLCanvas::initializeTerrainTracking() {
-	m_lastTerrainViewpoint = getOpenGLCameraPosition();
-	m_terrainUpdateThreshold = 3.0f; // Update when camera moves 3 units
-}
-
-
 void GLCanvas::MakeDisplayList() {
     if (m_displayList > 0)
         glDeleteLists(m_displayList, 1);
@@ -549,13 +527,7 @@ void GLCanvas::MakeDisplayList() {
     glEnd();
     glEndList();
     
-    std::cout << "Display list created with " << m_marchingCubesMesh.size() << " triangles" << std::endl;
-    
-    // DEBUG: Check first triangle position
-    if (m_marchingCubesMesh.size() > 0) {
-        const GLTriangle& first = m_marchingCubesMesh[0];
-        std::cout << "First triangle vertex: " << first.v[0].x << "," << first.v[0].y << "," << first.v[0].z << std::endl;
-    }
+    std::cout << "Display list created with " << m_marchingCubesMesh.size() << " triangles" << std::endl; 
 }
 
 void GLCanvas::CreateCube()
@@ -707,9 +679,13 @@ void GLCanvas::SetResolution(int resolution)
 {
 	m_baseResolution = (float)resolution;
     MarchingCubes::baseResolution = m_baseResolution;
-
+	if (m_type == MarchingCubes::CUSTOM_SCENE
+			&& MarchingCubes::field_type == MarchingCubes::TERRAIN) {
+		LODCalculator::s_terrainDetailScale = 0.5f+ (resolution - 4) / 28.0f * 1.5f;
+		std::cout << "Terrain detail scale: "
+				<< LODCalculator::s_terrainDetailScale << std::endl;
+	}
     RebuildScene();
-    // Note: Resolution changes require mesh regeneration
 }
 
 
@@ -880,25 +856,20 @@ void GLCanvas::CreateCustomScene()
     m_scene.reset(new MarchingCubesScene());
     m_scene->setViewpoint(m_fpsPosition);
     
-    generateTerrainGrid();  // This now populates m_activePatches
+    LODCalculator::resetStats();  // Reset before generation
+    generateTerrainGrid();
     
-    // Initialize tracking AFTER generation
     m_lastTerrainYaw = m_fpsYaw;
     m_lastTerrainPosition = m_fpsPosition;
     
     auto mcTriangles = m_scene->generateScene(true);
     ConvertMarchingCubesTriangles(mcTriangles);
     
+    LODCalculator::printStats(m_activePatches.size());  // Print after generation
+    
     cout << "Terrain grid: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
-float GLCanvas::calculateTerrainCubeSize(float distance, float targetScreenSize) {
-    // Perspective projection: screen size = world size / distance
-    // So: world size = screen size * distance
-    float worldSize = targetScreenSize * distance * 0.1f; // Scale factor
-    
-    // Clamp to reasonable bounds
-    return std::max(0.5f, std::min(8.0f, worldSize));
-}
+
 
 Vector3 GLCanvas::getOpenGLCameraPosition() {
     if (m_cameraMode == FPS) {
@@ -1006,32 +977,7 @@ void GLCanvas::generateTerrainGrid() {
     std::cout << "Generated " << patchCount << " view-space patches" << std::endl;
 }
 #endif
-bool GLCanvas::isPatchVisible(const Vector3& patchCenter, const Vector3& viewpoint) {
-    Vector3 toCenter = patchCenter - viewpoint;
-    
-    // Square distance culling
-    if (!(abs(toCenter.x) < 20.0f && abs(toCenter.z) < 20.0f)) {
-        return false;
-    }
-    
-    // Calculate actual view direction from current rotations
-    float radX = -m_viewRotX * M_PI / 180.0f;
-    float radY = -m_viewRotY * M_PI / 180.0f;
-    
-    // View direction from rotations (pointing from camera toward scene)
-    Vector3 viewDir(
-        sin(radY) * cos(radX),
-        sin(radX),
-        cos(radY) * cos(radX)
-    );
-    viewDir = viewDir * -1.0f; // Invert since camera orbits around origin
-    
-    Vector3 toCenterNorm = toCenter.normalize();
-    float dot = viewDir.x * toCenterNorm.x + viewDir.y * toCenterNorm.y + viewDir.z * toCenterNorm.z;
-    
-    // Wide field of view
-    return dot > -0.8f;
-}
+
 void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) {
     double buildTimeSeconds = buildTimeMs / 1000.0;
     size_t memoryMB = 0;
@@ -1049,120 +995,9 @@ void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) 
     }
 }
 
-void GLCanvas::updateTerrainDynamic() {
-    if (m_type != MarchingCubes::CUSTOM_SCENE || !m_scene) return;
-    
-    Vector3 currentViewpoint = getOpenGLCameraPosition();
-	Vector3 movement = currentViewpoint - m_lastTerrainViewpoint;
-	
-	if (movement.length() < m_terrainUpdateThreshold) {
-		return;
-	}
-	
-	std::cout << "Updating terrain - camera moved " << movement.length() << " units" << std::endl;
-	m_lastTerrainViewpoint = currentViewpoint;
-	
-	// Build set of desired patches
-	std::set<std::string> desiredPatches;
-	
-	// Center terrain horizontally on camera XZ position (not at origin)
-	Vector3 terrainCenter(currentViewpoint.x, 0, currentViewpoint.z);
-	
-	float patchSize = 3.0f;
-	int gridRadius = 9;
-	
-	for (int x = -gridRadius; x <= gridRadius; x++) {
-		for (int z = -gridRadius; z <= gridRadius; z++) {
-			Vector3 patchCenter(terrainCenter.x + x * patchSize, 0.0f, terrainCenter.z + z * patchSize);
-			
-			if (isPatchVisible(patchCenter, currentViewpoint)) {
-				char patchName[64];
-				//sprintf(patchName, "patch_%d_%d", x, z);
-				// Instead of: sprintf(patchName, "patch_%d_%d", x, z);
-				// Use world position rounded to patch size:
-				int worldX = (int)round(patchCenter.x / patchSize);
-				int worldZ = (int)round(patchCenter.z / patchSize);
-				sprintf(patchName, "patch_%d_%d", worldX, worldZ);
-				desiredPatches.insert(std::string(patchName));
-			}
-		}
-	}
-    std::cout << "Desired patches: " << desiredPatches.size() << std::endl;
-    
-    // Get current patches
-    std::vector<std::string> currentPatches = m_scene->getObjectNames();
-    std::cout << "Current patches: " << currentPatches.size() << std::endl;
-    
-    // Remove patches no longer visible
-    int culled = 0;
-    for (const std::string& name : currentPatches) {
-        if (desiredPatches.find(name) == desiredPatches.end()) {
-            std::cout << "Culling: " << name << std::endl;
-            m_scene->removeObject(name);
-            culled++;
-        }
-    }
-    
-    // Add new patches
-    int added = 0;
-    for (const std::string& name : desiredPatches) {
-        if (!m_scene->hasObject(name)) {
-            //std::cout << "Adding: " << name << std::endl;
-            int x = 0, z = 0;
-            if (sscanf(name.c_str(), "patch_%d_%d", &x, &z) == 2) {
-                Vector3 patchCenter(terrainCenter.x + x * patchSize, 0.0f, terrainCenter.z + z * patchSize);
-                Vector3 size(patchSize, patchSize * 0.5f, patchSize);
-                m_scene->addObject(patchCenter, size, name);
-                added++;
-            }
-        }
-    }
-    
-    std::cout << "Terrain update: added " << added << " patches, culled " << culled << " patches" << std::endl;
-    
-    if (added > 0 || culled > 0) {
-        auto mcTriangles = m_scene->generateScene(true);
-        ConvertMarchingCubesTriangles(mcTriangles);
-        MakeDisplayList();
-    }
-}
-ViewFrustum GLCanvas::getCurrentViewFrustum() {
-    ViewFrustum frustum;
-    
-    // Calculate camera position from your rotation parameters
-    float distance = 15.0f / m_zoom;
-    float radX = -m_viewRotX * M_PI / 180.0f;
-    float radY = m_viewRotY * M_PI / 180.0f;
-    
-    frustum.position = Vector3(
-        distance * sin(radY) * cos(radX),
-        distance * sin(radX), 
-        distance * cos(radY) * cos(radX)
-    );
-    
-    // Calculate view direction vectors
-    frustum.forward = Vector3(0, 0, 0) - frustum.position;
-    frustum.forward = frustum.forward.normalize();
-    
-    frustum.up = Vector3(0, 1, 0);
-    frustum.right = Vector3(
-        frustum.forward.y * frustum.up.z - frustum.forward.z * frustum.up.y,
-        frustum.forward.z * frustum.up.x - frustum.forward.x * frustum.up.z,
-        frustum.forward.x * frustum.up.y - frustum.forward.y * frustum.up.x
-    ).normalize();
-    
-    // Set frustum parameters
-    frustum.fov = 45.0f * M_PI / 180.0f; // Match your glFrustum call
-    frustum.aspect = 1.33f; // You'll need to get actual aspect ratio
-    frustum.nearDist = 5.0f;
-    frustum.farDist = 100.0f;
-    
-    return frustum;
-}
 
 void GLCanvas::updateTerrainIncremental() {
 	
-   // auto startTime = std::chrono::high_resolution_clock::now();
     auto totalStart = std::chrono::high_resolution_clock::now();
 
     float yawChange = abs(m_fpsYaw - m_lastTerrainYaw);
@@ -1209,7 +1044,6 @@ void GLCanvas::updateTerrainIncremental() {
 			}
 		}
     }
-    auto genStart = std::chrono::high_resolution_clock::now();
     // Get current patches
     std::vector<std::string> currentPatchNames = m_scene->getObjectNames();
     std::set<std::string> currentSet(currentPatchNames.begin(), currentPatchNames.end());
@@ -1236,44 +1070,19 @@ void GLCanvas::updateTerrainIncremental() {
             }
         }
     }
-    auto genEnd = std::chrono::high_resolution_clock::now();
-    auto genTime = std::chrono::duration_cast<std::chrono::milliseconds>(genEnd - genStart).count();
    
     std::cout << "Removed " << removed << " patches, added " << added << " patches (total: " << desiredPatchNames.size() << ")" << std::endl;
     
     if (removed > 0 || added > 0) {
+    	LODCalculator::resetStats();  // Reset before generation
+    	    	
         auto mcTriangles = m_scene->generateScene(true);
         ConvertMarchingCubesTriangles(mcTriangles);
         MakeDisplayList();
+        
+        LODCalculator::printStats(desiredPatchNames.size());
     }
-#ifdef DEBUG_UPDATE
-    auto sceneStart = std::chrono::high_resolution_clock::now();
-        if (removed > 0 || added > 0) {
-            auto mcTriangles = m_scene->generateScene(true);
-            auto sceneEnd = std::chrono::high_resolution_clock::now();
-            auto sceneTime = std::chrono::duration_cast<std::chrono::milliseconds>(sceneEnd - sceneStart).count();
-            
-            auto convertStart = std::chrono::high_resolution_clock::now();
-            ConvertMarchingCubesTriangles(mcTriangles);
-            auto convertEnd = std::chrono::high_resolution_clock::now();
-            auto convertTime = std::chrono::duration_cast<std::chrono::milliseconds>(convertEnd - convertStart).count();
-            
-            auto displayStart = std::chrono::high_resolution_clock::now();
-            MakeDisplayList();
-            auto displayEnd = std::chrono::high_resolution_clock::now();
-            auto displayTime = std::chrono::duration_cast<std::chrono::milliseconds>(displayEnd - displayStart).count();
-            
-            auto totalEnd = std::chrono::high_resolution_clock::now();
-            auto totalTime = std::chrono::duration_cast<std::chrono::milliseconds>(totalEnd - totalStart).count();
-            
-            std::cout << "Performance breakdown:" << std::endl;
-            std::cout << "  Patch logic: " << genTime << "ms" << std::endl;
-            std::cout << "  MC generation: " << sceneTime << "ms" << std::endl;
-            std::cout << "  Convert triangles: " << convertTime << "ms" << std::endl;
-            std::cout << "  Display list: " << displayTime << "ms" << std::endl;
-            std::cout << "  TOTAL: " << totalTime << "ms" << std::endl;
-        } 
-#endif
+
     m_lastTerrainYaw = m_fpsYaw;
     m_lastTerrainPosition = m_fpsPosition;
     auto endTime = std::chrono::high_resolution_clock::now();
@@ -1284,21 +1093,6 @@ void GLCanvas::updateTerrainIncremental() {
 
 }
 
-bool GLCanvas::isPatchInFrustum(const Vector3& patchCenter, float patchSize, const ViewFrustum& frustum) {
-    // Simple distance + angle check
-    Vector3 toCenter = patchCenter - frustum.position;
-    float distance = toCenter.length();
-    
-    // Cull by distance
-    if (distance > 25.0f) return false; // Adjust max distance
-    
-    // Cull by angle from view direction  
-    Vector3 toCenterNorm = toCenter.normalize();
-    float dot = toCenterNorm.x * frustum.forward.x + toCenterNorm.y * frustum.forward.y + toCenterNorm.z * frustum.forward.z;
-    float angle = acos(dot);
-    
-    return angle < 70.0f * M_PI / 180.0f; // ~70 degree field of view
-}
 void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 {
     wxPaintDC dc(this);
@@ -1323,10 +1117,12 @@ void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
     GLfloat aspect = (GLfloat)width / (GLfloat)height;
     
     if (m_cameraMode == FPS) {
+        GLfloat aspect = (GLfloat)width / (GLfloat)height;
         gluPerspective(60.0, aspect, 0.1, 200.0);
     } else {
-        GLfloat aspectInv = 1.0f / aspect;
-        glFrustum(-1.0 * m_zoom, 1.0 * m_zoom, -aspectInv * m_zoom, aspectInv * m_zoom, 5.0, 100.0);
+        // Orbital mode - use height/width for frustum bounds
+        GLfloat aspect = (GLfloat)height / (GLfloat)width;
+        glFrustum(-1.0 * m_zoom, 1.0 * m_zoom, -aspect * m_zoom, aspect * m_zoom, 5.0, 100.0);
     }
     
     // Set modelview

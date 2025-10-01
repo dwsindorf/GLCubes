@@ -143,12 +143,6 @@ class GLCanvas : public wxGLCanvas
 	float m_fpsYaw;      // Horizontal rotation
 	float m_fpsPitch;    // Vertical rotation
 	
-	struct TerrainPatchKey {
-		int x, z;
-		bool operator<(const TerrainPatchKey &other) const {
-			return (x < other.x) || (x == other.x && z < other.z);
-		}
-	};
     // View parameters
     double m_viewRotX, m_viewRotY, m_viewRotZ;
     double m_zoom;
@@ -185,11 +179,7 @@ class GLCanvas : public wxGLCanvas
     Vector3 m_objectCenter;
     Vector3 m_objectSize;
  
-    Vector3 m_lastTerrainViewpoint;
-    float m_terrainUpdateThreshold;
-    std::map<std::pair<int,int>, int> m_patchLODLevels; // Track LOD per patch
-    
-    // MarchingCubes scene
+     // MarchingCubes scene
     std::unique_ptr<MarchingCubesScene> m_scene;
     
     // Private methods
@@ -201,16 +191,8 @@ class GLCanvas : public wxGLCanvas
     void RenderMesh();
     void CalculateFrameRate();
     void generateTerrainGrid();
-    float calculateTerrainCubeSize(float distance, float targetScreenSize);
     void updatePerformanceDisplay(long buildTimeMs, size_t triangleCount);
     Vector3 getOpenGLCameraPosition();
-    bool isPatchInFrustum(const Vector3& patchCenter, float patchSize, const ViewFrustum& frustum);
-    ViewFrustum getCurrentViewFrustum();
-    bool isPatchVisible(const Vector3& patchCenter, const Vector3& viewpoint);
-    void cullInvisiblePatches(const std::set<std::pair<int,int>>& desiredPatches);
-    void updatePatchLODs(const Vector3& viewpoint);
-    void addNewPatches(const std::set<std::pair<int,int>>& desiredPatches);
-    void initializeTerrainTracking();
     void updateTerrainIncremental();
 public:
     int m_timerInterval;
@@ -227,7 +209,6 @@ public:
     void CreateCustomScene();
     void MakeDisplayList();
     void RebuildScene();
-    void updateTerrainDynamic();
 
     GLCanvas(wxWindow *parent, wxWindowID id = wxID_ANY,
         const wxPoint& pos = wxDefaultPosition,

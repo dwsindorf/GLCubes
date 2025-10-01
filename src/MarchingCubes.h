@@ -188,81 +188,74 @@ public:
 };
 
 class LODCalculator {
+private:
+    static std::map<int, int> s_lodStats;
+    
 public:
-	/*
-	static LODParameters calculateLOD(const Vector3& objectCenter, const Vector3& objectSize, const Vector3& viewpoint) {
-	    float distance = (objectCenter - viewpoint).length();
-	    float cubeSize = 0.25f;
-	    float referenceDistance = 5.0f;
-	    
-	    // Use baseResolution directly in the original formula
-	    int resolution = (int)(MarchingCubes::baseResolution * referenceDistance / distance);
-	    int new_resolution=resolution;
-	    if (MarchingCubes::scene_type == MarchingCubes::CUSTOM_SCENE) {
-			//std::cout<<" TERRAIN LOD"<<std::endl;
-			new_resolution= 1;//std::max(1, std::min(2, resolution)); // Much lower cap for terrain
-		} else {
-			//std::cout<<" SINGLE OBJECT LOD"<<std::endl;
-			new_resolution = std::max(2, std::min(32, resolution)); // Normal cap for other modes
-		}
-	    
-	    //resolution = std::max(2, std::min(32, resolution));
+    static float s_terrainDetailScale;  // Add this
+    
+    static void resetStats() {
+        s_lodStats.clear();
+    }
+    
+    static void recordLOD(int resolution) {
+        s_lodStats[resolution]++;
+    }
+    
+    static void printStats(int totalPatches) {
+        if (s_lodStats.empty()) return;
+        
+        std::cout << "LOD Distribution:" << std::endl;
+        for (const auto& pair : s_lodStats) {
+            std::cout << "  Resolution " << pair.first << ": " 
+                      << pair.second << " patches ("
+                      << (100.0f * pair.second / totalPatches) << "%)" 
+                      << std::endl;
+        }
+    }
+    
+    static LODParameters calculateLOD(const Vector3& objectCenter, const Vector3& objectSize, const Vector3& viewpoint) {
+        float distance = (objectCenter - viewpoint).length();
+        
+        LODParameters lod;
+        
+        if (MarchingCubes::scene_type == MarchingCubes::CUSTOM_SCENE) {
+            lod.cubeSize = objectSize.x;
+            
+            // Scale distance thresholds by detail factor
+			float detailScale = s_terrainDetailScale;
+			
+			if (distance < 5.0f * detailScale) {
+				lod.resolution = 64;
+			} else if (distance < 10.0f * detailScale) {
+				lod.resolution = 32;
+			} else if (distance < 20.0f * detailScale) {
+				lod.resolution = 16;
+			} else if (distance < 30.0f * detailScale) {
+				lod.resolution = 8;
+			} else if (distance < 40.0f * detailScale) {
+				lod.resolution = 4;
+			} else {
+				lod.resolution = 2;
+			}
 
-#ifdef PRINT_STATS
-	    std::cout << "Distance: " << distance << " Resolution base: " << MarchingCubes::baseResolution 
-	                  << "  calc:" << resolution << " set:"<<new_resolution<<std::endl;
-#endif	    
-	    float voxelSize = cubeSize / new_resolution;
-
-	    LODParameters lod;
-	    lod.cubeSize = cubeSize;
-	    lod.resolution = new_resolution;
-	    lod.effectiveDetail = voxelSize;
-
-	    return lod;
-	}
-	*/
-	static LODParameters calculateLOD(const Vector3& objectCenter, const Vector3& objectSize, const Vector3& viewpoint) {
-	    float distance = (objectCenter - viewpoint).length();
-	    
-	    LODParameters lod;
-	    
-	    if (MarchingCubes::scene_type == MarchingCubes::CUSTOM_SCENE) {
-	        // TERRAIN MODE: Distance-based detail
-	        lod.cubeSize = objectSize.x;  // One cube per patch (3.0)
-	        
-	        // Progressive LOD based on distance
-	        if (distance < 5.0f) {
-	            lod.resolution = 32;  // High detail nearby: 8³ = 512 voxels
-	        } else if (distance < 10.0f) {
-	            lod.resolution = 16;  // Medium detail
-	        } else if (distance < 25.0f) {
-	            lod.resolution = 4;  // Low detail
-	        } else {
-	            lod.resolution = 2;  // Minimal detail far away
-	        }
-	        
-	        lod.effectiveDetail = lod.cubeSize / lod.resolution;
-	    } else {
-	        // NORMAL MODE: Original distance-based LOD
-	        float cubeSize = 0.25f;
-	        float referenceDistance = 5.0f;
-	        int resolution = (int)(MarchingCubes::baseResolution * referenceDistance / distance);
-	        resolution = std::max(2, std::min(32, resolution));
-	        
-	        lod.cubeSize = cubeSize;
-	        lod.resolution = resolution;
-	        lod.effectiveDetail = cubeSize / resolution;
-	    }
-	    
-	    return lod;
-	}
-	static int snapToPowerOf2(int value) {
-        if (value <= 2) return 2;
-        if (value <= 4) return 4;
-        if (value <= 8) return 8;
-        if (value <= 16) return 16;
-        return 16;  // Cap at 16
+            // Record this LOD level
+            recordLOD(lod.resolution);
+            
+            lod.effectiveDetail = lod.cubeSize / lod.resolution;
+        } else {
+            // Normal mode
+            float cubeSize = 0.25f;
+            float referenceDistance = 5.0f;
+            int resolution = (int)(MarchingCubes::baseResolution * referenceDistance / distance);
+            resolution = std::max(2, std::min(32, resolution));
+            
+            lod.cubeSize = cubeSize;
+            lod.resolution = resolution;
+            lod.effectiveDetail = cubeSize / resolution;
+        }
+        
+        return lod;
     }
 };
 class MarchingCubesObject {
@@ -407,6 +400,9 @@ public:
         return cache.getCacheSize(); 
     }
 
+    Vector3 getCenter() const { return center; }
+    Vector3 getSize() const { return size; }
+        
     std::vector<Triangle> generateMesh(const Vector3& viewpoint) {
         resetStats();
         auto startTime = std::chrono::high_resolution_clock::now();
@@ -652,55 +648,21 @@ private:
 	        int lodLevel;
 	        MarchingCubesObject* object;
 	};
-	std::vector<MarchingCubesObject*> objects;
+	 	 
+	
 	std::map<std::string, MarchingCubesObject*> objectMap; // Name -> object lookup
     Vector3 viewpoint;
-    std::vector<Vector3> markers;
-    
-    std::map<std::pair<int,int>, PatchInfo> activePatches; // Grid coordinates -> patch info
-    Vector3 lastViewpoint;
-    float viewpointChangeThreshold = 2.0f; // Regenerate if camera moves this far
-    void addNewPatches(const std::set<std::pair<int,int>>& desiredPatches);
-
-    
-    void addMarkerGeometry(FILE* file, const Vector3& position, float size, const std::string& label) {
-        fprintf(file, "# %s marker at %f %f %f\n", label.c_str(), position.x, position.y, position.z);
-        
-        // 8 vertices for cube marker
-        fprintf(file, "v %f %f %f\n", position.x - size, position.y - size, position.z - size);
-        fprintf(file, "v %f %f %f\n", position.x + size, position.y - size, position.z - size);
-        fprintf(file, "v %f %f %f\n", position.x + size, position.y + size, position.z - size);
-        fprintf(file, "v %f %f %f\n", position.x - size, position.y + size, position.z - size);
-        fprintf(file, "v %f %f %f\n", position.x - size, position.y - size, position.z + size);
-        fprintf(file, "v %f %f %f\n", position.x + size, position.y - size, position.z + size);
-        fprintf(file, "v %f %f %f\n", position.x + size, position.y + size, position.z + size);
-        fprintf(file, "v %f %f %f\n", position.x - size, position.y + size, position.z + size);
-    }
-    
-    void addMarkerFaces(FILE* file, int startVertex, int markerCount) {
-        fprintf(file, "# Marker faces\n");
-        
-        for (int m = 0; m < markerCount; m++) {
-            int base = startVertex + (m * 8);
-            
-            // 12 triangular faces for each cube marker
-            fprintf(file, "f %d %d %d\nf %d %d %d\n", base+1, base+2, base+3, base+1, base+3, base+4);
-            fprintf(file, "f %d %d %d\nf %d %d %d\n", base+5, base+7, base+6, base+5, base+8, base+7);
-            fprintf(file, "f %d %d %d\nf %d %d %d\n", base+1, base+5, base+6, base+1, base+6, base+2);
-            fprintf(file, "f %d %d %d\nf %d %d %d\n", base+3, base+7, base+8, base+3, base+8, base+4);
-            fprintf(file, "f %d %d %d\nf %d %d %d\n", base+1, base+4, base+8, base+1, base+8, base+5);
-            fprintf(file, "f %d %d %d\nf %d %d %d\n", base+2, base+6, base+7, base+2, base+7, base+3);
-        }
-    }
     
 public:
+    std::vector<MarchingCubesObject*> objects;
+    
     ~MarchingCubesScene() {
         for (auto obj : objects) {
             delete obj;
         }
         objects.clear();
     }
-    
+
     void setViewpoint(Vector3 vp) { 
         viewpoint = vp; 
     }
@@ -717,12 +679,7 @@ public:
             objectMap[name] = obj;  // CRITICAL: Add to map for tracking
         }
     }
-    
-    void addMarker(Vector3 position, std::string label = "") {
-        markers.push_back(position);
-        std::cout << "Added marker '" << label << "' at (" << position.x << "," << position.y << "," << position.z << ")" << std::endl;
-    }
-    
+        
     std::vector<Triangle> generateScene(bool clearCachesAfterEach = true) {
         std::vector<Triangle> allTriangles;
         

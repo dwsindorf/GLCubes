@@ -110,6 +110,9 @@ MarchingCubes::SceneType MarchingCubes::scene_type = SINGLE_OBJECT;
 Vector3 MarchingCubes::currentObjectCenter;
 bool MarchingCubes::useSmoothedNormals = false;
 float MarchingCubes::baseResolution=8.0f;
+std::map<int, int> LODCalculator::s_lodStats;
+float LODCalculator::s_terrainDetailScale=1.0f;
+
 
 void MarchingCubes::setField(FieldType newtype) {
     switch(newtype) {
