@@ -134,11 +134,15 @@ class GLCanvas : public wxGLCanvas
 	};
 	CameraMode m_cameraMode;
 
+	std::map<std::pair<int,int>, std::string> m_activePatches;  // (depth, width) -> patch name
+	float m_lastTerrainYaw;
+	Vector3 m_lastTerrainPosition;
+	
 	// FPS camera state
 	Vector3 m_fpsPosition;
 	float m_fpsYaw;      // Horizontal rotation
 	float m_fpsPitch;    // Vertical rotation
-	float m_lastTerrainYaw;
+	
 	struct TerrainPatchKey {
 		int x, z;
 		bool operator<(const TerrainPatchKey &other) const {
@@ -207,6 +211,7 @@ class GLCanvas : public wxGLCanvas
     void updatePatchLODs(const Vector3& viewpoint);
     void addNewPatches(const std::set<std::pair<int,int>>& desiredPatches);
     void initializeTerrainTracking();
+    void updateTerrainIncremental();
 public:
     int m_timerInterval;
     bool m_running;

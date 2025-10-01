@@ -79,23 +79,27 @@ float terrain(float x, float y, float z) {
     return height - y;
 }
 
+//#define TEST
 float terrain3D(float x, float y, float z) {
-	
+#ifdef TEST
+	return (1.0f - y) * 0.5f;
+#else
     static PerlinNoise noise1(12345);
     static PerlinNoise noise2(67890);
     
     // Reduced complexity - fewer octaves and layers
     float scale1 = 0.3f;
     float scale2 = 0.8f;
-    
+     
     // Simpler terrain with fewer octaves
     float terrain = noise1.octaveNoise(x * scale1, y * scale1 * 0.2f, z * scale1, 2, 0.5f) * 2.0f; // Reduced from 4 octaves to 2
     float caves = noise2.octaveNoise(x * scale2, y * scale2, z * scale2, 4, 0.3f) * 1.0f; // Reduced from 3 octaves to 1
     
     float density = 0.5*terrain + caves;
-   density += (1.0f - y) * 0.5f;
+    density += (1.0f - y) * 0.5f;
     
     return density;
+#endif
 }
 // Static variable definitions
 SurfaceFunction MarchingCubes::field = &noisySphere;

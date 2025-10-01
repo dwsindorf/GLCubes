@@ -189,6 +189,7 @@ public:
 
 class LODCalculator {
 public:
+	/*
 	static LODParameters calculateLOD(const Vector3& objectCenter, const Vector3& objectSize, const Vector3& viewpoint) {
 	    float distance = (objectCenter - viewpoint).length();
 	    float cubeSize = 0.25f;
@@ -199,7 +200,7 @@ public:
 	    int new_resolution=resolution;
 	    if (MarchingCubes::scene_type == MarchingCubes::CUSTOM_SCENE) {
 			//std::cout<<" TERRAIN LOD"<<std::endl;
-			new_resolution= std::max(1, std::min(2, resolution)); // Much lower cap for terrain
+			new_resolution= 1;//std::max(1, std::min(2, resolution)); // Much lower cap for terrain
 		} else {
 			//std::cout<<" SINGLE OBJECT LOD"<<std::endl;
 			new_resolution = std::max(2, std::min(32, resolution)); // Normal cap for other modes
@@ -218,6 +219,42 @@ public:
 	    lod.resolution = new_resolution;
 	    lod.effectiveDetail = voxelSize;
 
+	    return lod;
+	}
+	*/
+	static LODParameters calculateLOD(const Vector3& objectCenter, const Vector3& objectSize, const Vector3& viewpoint) {
+	    float distance = (objectCenter - viewpoint).length();
+	    
+	    LODParameters lod;
+	    
+	    if (MarchingCubes::scene_type == MarchingCubes::CUSTOM_SCENE) {
+	        // TERRAIN MODE: Distance-based detail
+	        lod.cubeSize = objectSize.x;  // One cube per patch (3.0)
+	        
+	        // Progressive LOD based on distance
+	        if (distance < 5.0f) {
+	            lod.resolution = 32;  // High detail nearby: 8³ = 512 voxels
+	        } else if (distance < 10.0f) {
+	            lod.resolution = 16;  // Medium detail
+	        } else if (distance < 25.0f) {
+	            lod.resolution = 4;  // Low detail
+	        } else {
+	            lod.resolution = 2;  // Minimal detail far away
+	        }
+	        
+	        lod.effectiveDetail = lod.cubeSize / lod.resolution;
+	    } else {
+	        // NORMAL MODE: Original distance-based LOD
+	        float cubeSize = 0.25f;
+	        float referenceDistance = 5.0f;
+	        int resolution = (int)(MarchingCubes::baseResolution * referenceDistance / distance);
+	        resolution = std::max(2, std::min(32, resolution));
+	        
+	        lod.cubeSize = cubeSize;
+	        lod.resolution = resolution;
+	        lod.effectiveDetail = cubeSize / resolution;
+	    }
+	    
 	    return lod;
 	}
 	static int snapToPowerOf2(int value) {
@@ -379,7 +416,7 @@ public:
         MarchingCubes::currentObjectCenter = center;
 
         lod = LODCalculator::calculateLOD(center, size, viewpoint);
-        
+                
         // Revert to original bounds calculation approach
         float noisePadding = std::max(0.5f, 0.8f + (8.0f - lod.resolution) * 0.1f);
         Vector3 paddedSize = size + Vector3(noisePadding, noisePadding, noisePadding);

@@ -871,26 +871,23 @@ void GLCanvas::CreateCustomScene()
     
     MarchingCubes::setField(MarchingCubes::TERRAIN);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
-     
-    m_fpsPosition = Vector3(0, 2, 0);  // 2 units above ground, 10 units back
+    
+    m_cameraMode = FPS;
+    m_fpsPosition = Vector3(0, 2, 0);
     m_fpsYaw = 0;
-    m_fpsPitch = -5;  // S
-    m_lastTerrainYaw = m_fpsYaw;    
-    // Force viewport reconfiguration for FPS camera
-    int width, height;
-    GetClientSize(&width, &height);
-    SetCurrent(*m_context);
-    SetupViewport(width, height);
+    m_fpsPitch = -5;
     
     m_scene.reset(new MarchingCubesScene());
     m_scene->setViewpoint(m_fpsPosition);
     
-    generateTerrainGrid();
+    generateTerrainGrid();  // This now populates m_activePatches
+    
+    // Initialize tracking AFTER generation
+    m_lastTerrainYaw = m_fpsYaw;
+    m_lastTerrainPosition = m_fpsPosition;
     
     auto mcTriangles = m_scene->generateScene(true);
     ConvertMarchingCubesTriangles(mcTriangles);
-    
-    initializeTerrainTracking();
     
     cout << "Terrain grid: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
@@ -954,7 +951,6 @@ void GLCanvas::generateTerrainGrid() {
 #else
 void GLCanvas::generateTerrainGrid() {
     float radYaw = m_fpsYaw * M_PI / 180.0f;
-    float radPitch = m_fpsPitch * M_PI / 180.0f;
     
     float fovHorizontal = 70.0f * M_PI / 180.0f;
     float nearDist = 3.0f;
@@ -964,47 +960,46 @@ void GLCanvas::generateTerrainGrid() {
     int patchCount = 0;
     int depthSteps = 20;
     
-    // Generate in VIEW SPACE (camera at origin, looking down -Z)
+    m_activePatches.clear();
+    std::set<std::string> generatedPatches;
+    
+    // Define cross-pattern neighbors (center + 4 cardinal directions)
+    int neighbors[][2] = {{0,0}, {-1,0}, {1,0}, {0,-1}, {0,1}};
+    
     for (int d = 0; d < depthSteps; d++) {
         float t = (float)d / (depthSteps - 1);
         float dist = nearDist + t * (farDist - nearDist);
         
-        float width = dist * tan(fovHorizontal / 2.0f) * 1.3f;
-        int patchesAcross = (int)ceil(2.0f * width / patchSize) + 2;
+        float width = dist * tan(fovHorizontal / 2.0f) * 1.4f;
+        int patchesAcross = (int)ceil(2.0f * width / patchSize) + 4;
         
         for (int w = -patchesAcross/2; w <= patchesAcross/2; w++) {
-            // Patch center in VIEW SPACE (camera coords)
-            Vector3 viewPos(
-                w * patchSize,           // X: left/right
-                0,                        // Y: on ground (will be adjusted)
-                -dist                     // Z: forward is -Z in view space
-            );
+            Vector3 viewPos(w * patchSize, 0, -dist);
             
-            // Ray from camera through this view position to ground plane
-            // Camera is at (0, cameraHeight, 0) in view space
-            float cameraHeight = m_fpsPosition.y;
-            Vector3 rayDir = viewPos.normalize();
-            
-            // Intersect ray with ground plane (y=0 in world)
-            // We need to find where this view-space ray hits y=0
-            // For now, approximate: view Z maps to ground directly
-            float groundDist = -viewPos.z;  // Distance along ground
-            
-            // Transform view-space position to WORLD space
-            // Rotate by yaw around Y axis
             float worldX = viewPos.x * cos(radYaw) - viewPos.z * sin(radYaw);
             float worldZ = viewPos.x * sin(radYaw) + viewPos.z * cos(radYaw);
             
-            Vector3 worldPos(
-                m_fpsPosition.x + worldX,
-                0,  // Ground level
-                m_fpsPosition.z + worldZ
-            );
+            int gridX = (int)round((m_fpsPosition.x + worldX) / patchSize);
+            int gridZ = (int)round((m_fpsPosition.z + worldZ) / patchSize);
             
-            Vector3 size(patchSize, patchSize * 0.5f, patchSize);
-            wxString name = wxString::Format("patch_%d_%d", d, w);
-            m_scene->addObject(worldPos, size, std::string(name.mb_str()));
-            patchCount++;
+            // Add cross-pattern neighbors instead of 3×3 grid
+            for (int i = 0; i < 5; i++) {
+                int nx = gridX + neighbors[i][0];
+                int nz = gridZ + neighbors[i][1];
+                
+                wxString name = wxString::Format("patch_%d_%d", nx, nz);
+                std::string stdName(name.mb_str());
+                
+                if (generatedPatches.find(stdName) == generatedPatches.end()) {
+                    Vector3 worldPos(nx * patchSize, 0, nz * patchSize);
+                    Vector3 size(patchSize, patchSize * 0.5f, patchSize);
+                    
+                    m_scene->addObject(worldPos, size, stdName);
+                    m_activePatches[std::make_pair(d, w)] = stdName;
+                    generatedPatches.insert(stdName);
+                    patchCount++;
+                }
+            }
         }
     }
     
@@ -1165,6 +1160,130 @@ ViewFrustum GLCanvas::getCurrentViewFrustum() {
     return frustum;
 }
 
+void GLCanvas::updateTerrainIncremental() {
+	
+   // auto startTime = std::chrono::high_resolution_clock::now();
+    auto totalStart = std::chrono::high_resolution_clock::now();
+
+    float yawChange = abs(m_fpsYaw - m_lastTerrainYaw);
+    Vector3 posChange = m_fpsPosition - m_lastTerrainPosition;
+    float posDist = sqrt(posChange.x * posChange.x + posChange.z * posChange.z);
+    
+    if (yawChange < 10.0f && posDist < 2.0f) {
+        return;
+    }
+    
+    std::cout << "Incremental update: yaw Δ=" << yawChange << "° pos Δ=" << posDist << std::endl;
+    
+    float radYaw = m_fpsYaw * M_PI / 180.0f;
+    float fovHorizontal = 70.0f * M_PI / 180.0f;
+    float nearDist = 3.0f;
+    float farDist = 50.0f;
+    float patchSize = 3.0f;
+    int depthSteps = 20;
+    
+    std::set<std::string> desiredPatchNames;
+
+    int neighbors[][2] = {{0,0}, {-1,0}, {1,0}, {0,-1}, {0,1}};
+    
+    for (int d = 0; d < depthSteps; d++) {
+        float t = (float)d / (depthSteps - 1);
+        float dist = nearDist + t * (farDist - nearDist);
+        float width = dist * tan(fovHorizontal / 2.0f) * 1.4f;  // Extra margin
+        int patchesAcross = (int)ceil(2.0f * width / patchSize) + 4;  // Extra patches
+        
+        for (int w = -patchesAcross/2; w <= patchesAcross/2; w++) {
+            Vector3 viewPos(w * patchSize, 0, -dist);
+            
+            float worldX = m_fpsPosition.x + viewPos.x * cos(radYaw) - viewPos.z * sin(radYaw);
+            float worldZ = m_fpsPosition.z + viewPos.x * sin(radYaw) + viewPos.z * cos(radYaw);
+            
+            int gridX = (int)round(worldX / patchSize);
+            int gridZ = (int)round(worldZ / patchSize);
+            
+            // Add cross-pattern neighbors
+			for (int i = 0; i < 5; i++) {
+				wxString name = wxString::Format("patch_%d_%d",
+						gridX + neighbors[i][0], gridZ + neighbors[i][1]);
+				desiredPatchNames.insert(std::string(name.mb_str()));
+			}
+		}
+    }
+    auto genStart = std::chrono::high_resolution_clock::now();
+    // Get current patches
+    std::vector<std::string> currentPatchNames = m_scene->getObjectNames();
+    std::set<std::string> currentSet(currentPatchNames.begin(), currentPatchNames.end());
+    
+    // Remove old patches
+    int removed = 0;
+    for (const std::string& name : currentPatchNames) {
+        if (desiredPatchNames.find(name) == desiredPatchNames.end()) {
+            m_scene->removeObject(name);
+            removed++;
+        }
+    }
+    
+    // Add new patches
+    int added = 0;
+    for (const std::string& name : desiredPatchNames) {
+        if (currentSet.find(name) == currentSet.end()) {
+            int gridX, gridZ;
+            if (sscanf(name.c_str(), "patch_%d_%d", &gridX, &gridZ) == 2) {
+                Vector3 worldPos(gridX * patchSize, 0, gridZ * patchSize);
+                Vector3 size(patchSize, patchSize * 0.5f, patchSize);
+                m_scene->addObject(worldPos, size, name);
+                added++;
+            }
+        }
+    }
+    auto genEnd = std::chrono::high_resolution_clock::now();
+    auto genTime = std::chrono::duration_cast<std::chrono::milliseconds>(genEnd - genStart).count();
+   
+    std::cout << "Removed " << removed << " patches, added " << added << " patches (total: " << desiredPatchNames.size() << ")" << std::endl;
+    
+    if (removed > 0 || added > 0) {
+        auto mcTriangles = m_scene->generateScene(true);
+        ConvertMarchingCubesTriangles(mcTriangles);
+        MakeDisplayList();
+    }
+#ifdef DEBUG_UPDATE
+    auto sceneStart = std::chrono::high_resolution_clock::now();
+        if (removed > 0 || added > 0) {
+            auto mcTriangles = m_scene->generateScene(true);
+            auto sceneEnd = std::chrono::high_resolution_clock::now();
+            auto sceneTime = std::chrono::duration_cast<std::chrono::milliseconds>(sceneEnd - sceneStart).count();
+            
+            auto convertStart = std::chrono::high_resolution_clock::now();
+            ConvertMarchingCubesTriangles(mcTriangles);
+            auto convertEnd = std::chrono::high_resolution_clock::now();
+            auto convertTime = std::chrono::duration_cast<std::chrono::milliseconds>(convertEnd - convertStart).count();
+            
+            auto displayStart = std::chrono::high_resolution_clock::now();
+            MakeDisplayList();
+            auto displayEnd = std::chrono::high_resolution_clock::now();
+            auto displayTime = std::chrono::duration_cast<std::chrono::milliseconds>(displayEnd - displayStart).count();
+            
+            auto totalEnd = std::chrono::high_resolution_clock::now();
+            auto totalTime = std::chrono::duration_cast<std::chrono::milliseconds>(totalEnd - totalStart).count();
+            
+            std::cout << "Performance breakdown:" << std::endl;
+            std::cout << "  Patch logic: " << genTime << "ms" << std::endl;
+            std::cout << "  MC generation: " << sceneTime << "ms" << std::endl;
+            std::cout << "  Convert triangles: " << convertTime << "ms" << std::endl;
+            std::cout << "  Display list: " << displayTime << "ms" << std::endl;
+            std::cout << "  TOTAL: " << totalTime << "ms" << std::endl;
+        } 
+#endif
+    m_lastTerrainYaw = m_fpsYaw;
+    m_lastTerrainPosition = m_fpsPosition;
+    auto endTime = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - totalStart);
+     
+     // Update performance display
+    updatePerformanceDisplay(duration.count(), m_marchingCubesMesh.size());
+
+}
+
 bool GLCanvas::isPatchInFrustum(const Vector3& patchCenter, float patchSize, const ViewFrustum& frustum) {
     // Simple distance + angle check
     Vector3 toCenter = patchCenter - frustum.position;
@@ -1266,7 +1385,7 @@ void GLCanvas::OnMouseDown(wxMouseEvent& event)
     m_dragging = true;
     CaptureMouse();
 }
-
+/*
 void GLCanvas::OnMouseUp(wxMouseEvent& event)
 {
     if (m_dragging)
@@ -1298,7 +1417,7 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
         Refresh();
     }
 }
-/*
+*/
 void GLCanvas::OnMouseUp(wxMouseEvent& event)
 {
     if (m_dragging)
@@ -1306,15 +1425,13 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
         m_dragging = false;
         ReleaseMouse();
         
-        // Update terrain after mouse interaction completes
-        if (m_type == MarchingCubes::CUSTOM_SCENE) {
-            updateTerrainDynamic();
-            Refresh();
+        if (m_type == MarchingCubes::CUSTOM_SCENE && m_cameraMode == FPS) {
+            updateTerrainIncremental();
         }
+        
+        Refresh();
     }
 }
-*/
-
 
 void GLCanvas::OnMouseMove(wxMouseEvent& event)
 {
