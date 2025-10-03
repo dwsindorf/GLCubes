@@ -32,31 +32,7 @@ struct Cube {
     Cube(Vector3 pos, float s) : position(pos), size(s) {}
 };
 
-struct ViewFrustum {
-    Vector3 position;
-    Vector3 forward, right, up;
-    float fov, aspect, nearDist, farDist;
-    
-    bool containsPoint(const Vector3& point) const {
-        Vector3 toPoint = point - position;
-        
-        // Check distance
-        float forwardDist = toPoint.x * forward.x + toPoint.y * forward.y + toPoint.z * forward.z;
-        if (forwardDist < nearDist || forwardDist > farDist) return false;
-        
-        // Check horizontal bounds
-        float rightDist = toPoint.x * right.x + toPoint.y * right.y + toPoint.z * right.z;
-        float maxRight = forwardDist * tan(fov * 0.5f) * aspect;
-        if (abs(rightDist) > maxRight) return false;
-        
-        // Check vertical bounds  
-        float upDist = toPoint.x * up.x + toPoint.y * up.y + toPoint.z * up.z;
-        float maxUp = forwardDist * tan(fov * 0.5f);
-        if (abs(upDist) > maxUp) return false;
-        
-        return true;
-    }
-};
+
 class FastVertexCache {
 private:
     uint64_t makeKey(float x, float y, float z) {
@@ -133,7 +109,8 @@ protected:
 
 public:
     static Vector3 currentObjectCenter;
-    
+    static float isoLevel; 
+  
     enum FieldType {
         SPHERE, NOISE, CUBE, TERRAIN, INIT
     };
@@ -193,7 +170,10 @@ private:
     
 public:
     static float s_terrainDetailScale;  // Add this
-    
+    static float s_fovHorizontal;
+    static float s_nearDist;
+    static float s_farDist;
+   
     static void resetStats() {
         s_lodStats.clear();
     }
@@ -220,26 +200,20 @@ public:
         LODParameters lod;
         
         if (MarchingCubes::scene_type == MarchingCubes::CUSTOM_SCENE) {
-            lod.cubeSize = objectSize.x;
-            
-            // Scale distance thresholds by detail factor
-			float detailScale = s_terrainDetailScale;
+        	lod.cubeSize = objectSize.x;
+        	// Calculate resolution to maintain constant screen-space voxel size
+        	        // At nearDist, use max resolution; scale down with distance
+			float distanceRatio = s_nearDist / distance;
+			float idealResolution = 64.0f * distanceRatio * s_terrainDetailScale;
 			
-			if (distance < 5.0f * detailScale) {
-				lod.resolution = 64;
-			} else if (distance < 10.0f * detailScale) {
-				lod.resolution = 32;
-			} else if (distance < 20.0f * detailScale) {
-				lod.resolution = 16;
-			} else if (distance < 30.0f * detailScale) {
-				lod.resolution = 8;
-			} else if (distance < 40.0f * detailScale) {
-				lod.resolution = 4;
-			} else {
-				lod.resolution = 2;
+			// Snap to power of 2 in range [1, 64]
+			lod.resolution = 1;
+			for (int r = 64; r >= 1; r /= 2) {
+				if (idealResolution >= r * 0.7f) {  // 0.7 = hysteresis factor
+					lod.resolution = r;
+					break;
+				}
 			}
-
-            // Record this LOD level
             recordLOD(lod.resolution);
             
             lod.effectiveDetail = lod.cubeSize / lod.resolution;
@@ -420,7 +394,7 @@ public:
         Vector3 boundsMin = center - paddedSize * 0.5f;
         Vector3 boundsMax = center + paddedSize * 0.5f;
         
-        auto triangles = generateMeshWithSpatialCulling(boundsMin, boundsMax, lod.cubeSize, lod.resolution, 0.0f);
+        auto triangles = generateMeshWithSpatialCulling(boundsMin, boundsMax, lod.cubeSize, lod.resolution, MarchingCubes::isoLevel);
 
         if (MarchingCubes::useSmoothedNormals) {
             generateSmoothNormals(triangles);

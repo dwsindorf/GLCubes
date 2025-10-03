@@ -51,11 +51,13 @@ BEGIN_EVENT_TABLE(MainFrame, wxFrame)
     EVT_CHECKBOX(ID_SMOOTH_NORMALS, MainFrame::OnSmoothNormals)
     EVT_CHOICE(ID_FIELD_TYPE, MainFrame::OnFieldType)
 	EVT_CHOICE(ID_SCENE_TYPE, MainFrame::OnSceneType)
-    EVT_SLIDER(ID_ISO_VALUE, MainFrame::OnIsoValue)
-    EVT_SPINCTRL(ID_RESOLUTION, MainFrame::OnResolution)
+	EVT_CHOICE(ID_RESOLUTION, MainFrame::OnResolution)
     EVT_UPDATE_UI(ID_WIREFRAME, MainFrame::OnUpdateWireframe)
     EVT_UPDATE_UI(ID_LIGHTING, MainFrame::OnUpdateLighting)
     EVT_UPDATE_UI(ID_SMOOTH_NORMALS, MainFrame::OnUpdateSmoothNormals)
+	EVT_COMMAND_SCROLL_THUMBTRACK(ID_ISO_VALUE, MainFrame::OnIsoValueChange)
+	EVT_COMMAND_SCROLL_THUMBRELEASE(ID_ISO_VALUE, MainFrame::OnIsoValueRelease)
+	EVT_COMMAND_SCROLL_CHANGED(ID_ISO_VALUE, MainFrame::OnIsoValueRelease)
 END_EVENT_TABLE()
 
 MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
@@ -137,7 +139,7 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     m_sceneType->Append(_T("Single"));
     m_sceneType->Append(_T("Multiple"));
     m_sceneType->Append(_T("Grid"));
-    m_sceneType->SetSelection(0); // Default to multiple objects
+    m_sceneType->SetSelection(2); // Default to multiple objects
 
     
     // Field type selection
@@ -147,18 +149,28 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     m_fieldType->Append(_T("Cube"));
     m_fieldType->Append(_T("Noisy Sphere"));
     m_fieldType->Append(_T("Terrain"));
-    m_fieldType->SetSelection(2);
-    
+    m_fieldType->SetSelection(3);
+
     // ISO value slider
     wxStaticText *isoLabel = new wxStaticText(this, -1, _T("ISO:"));
     m_isoValue = new wxSlider(this, ID_ISO_VALUE, 0, -100, 100, 
         wxDefaultPosition, wxSize(100, 25));
-    
+
+    // Add text display for ISO value
+    m_isoValueText = new wxStaticText(this, -1, _T("0.00"), 
+        wxDefaultPosition, wxSize(40, 25), wxALIGN_RIGHT);
+    // ISO value slider
+        
     // Resolution control
-    wxStaticText *resLabel = new wxStaticText(this, -1, _T("Detail:"));
-    m_resolution = new wxSpinCtrl(this, ID_RESOLUTION, _T("8"), 
-        wxDefaultPosition, wxSize(60, 25), wxSP_ARROW_KEYS, 4, 32, 8);
     
+    wxStaticText *resLabel = new wxStaticText(this, -1, _T("Detail:"));
+    m_resolution = new wxChoice(this, ID_RESOLUTION);  // Changed from wxSpinCtrl
+    m_resolution->Append(_T("Very Low"));  // maps to 2
+    m_resolution->Append(_T("Low"));       // maps to 4
+    m_resolution->Append(_T("Medium"));    // maps to 8
+    m_resolution->Append(_T("High"));      // maps to 16
+    m_resolution->Append(_T("Very High")); // maps to 32
+    m_resolution->SetSelection(1);         // Default to Medium (8)    
     // Generate and save buttons
     m_generateMesh = new wxButton(this, ID_GENERATE_MESH, _T("Generate"), 
         wxDefaultPosition, wxSize(80, 25));
@@ -172,6 +184,7 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     mcRowSizer->Add(m_fieldType, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->Add(isoLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->Add(m_isoValue, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    mcRowSizer->Add(m_isoValueText, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);  // Add this
     mcRowSizer->Add(resLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->Add(m_resolution, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->AddStretchSpacer();
@@ -195,7 +208,7 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     // Initialize with MarchingCubes mesh
     m_canvas->UseMarchingCubes(true);
     //m_canvas->GenerateMarchingCubesMesh();
-    m_canvas->SetSceneType(MarchingCubes::SINGLE_OBJECT);
+    m_canvas->SetSceneType(MarchingCubes::CUSTOM_SCENE);
     m_canvas->RebuildScene();
 }
 
@@ -247,18 +260,21 @@ void MainFrame::OnSaveOBJ(wxCommandEvent& event)
 void MainFrame::OnWireframe(wxCommandEvent& event)
 {
     m_canvas->SetWireframe(event.IsChecked());
+    m_canvas->SetFocus();
     m_canvas->Refresh();
 }
 
 void MainFrame::OnLighting(wxCommandEvent& event)
 {
     m_canvas->SetLighting(event.IsChecked());
+    m_canvas->SetFocus();
     m_canvas->Refresh();
 }
 
 void MainFrame::OnSmoothNormals(wxCommandEvent& event)
 {
     m_canvas->SetSmoothNormals(event.IsChecked());
+    m_canvas->SetFocus();
     m_canvas->RebuildScene();
     m_canvas->Refresh();
 }
@@ -276,6 +292,7 @@ void MainFrame::OnFieldType(wxCommandEvent& event)
 	}
 
     m_canvas->SetFieldType(type);
+    m_canvas->SetFocus();
     m_canvas->RebuildScene();
     m_canvas->Refresh();
 }
@@ -291,17 +308,20 @@ void MainFrame::OnSceneType(wxCommandEvent& event)
     }
     m_canvas->SetSceneType(type);
     m_canvas->MakeDisplayList();
+    m_canvas->SetFocus();  // ADD THIS - return focus to canvas
     m_canvas->Refresh();
 }
-void MainFrame::OnIsoValue(wxCommandEvent& event)
-{
-    float isoValue = (float)m_isoValue->GetValue() / 100.0f; // Convert to -1.0 to 1.0 range
-    m_canvas->SetIsoValue(isoValue);
-}
 
-void MainFrame::OnResolution(wxSpinEvent& event)
+void MainFrame::OnResolution(wxCommandEvent& event)  // Changed from wxSpinEvent
 {
-    m_canvas->SetResolution(event.GetValue());
+    // Map selection index to resolution values
+    int resolutionValues[] = {2, 4, 8, 16, 32};
+    int selection = event.GetSelection();
+    
+    if (selection >= 0 && selection < 5) {
+        m_canvas->SetResolution(resolutionValues[selection]);
+    }
+    m_canvas->SetFocus();
 }
 
 void MainFrame::OnUpdateWireframe(wxUpdateUIEvent& event)
@@ -336,7 +356,20 @@ void MainFrame::OnTimer(wxTimerEvent& event)
     
     m_canvas->Refresh();
 }
+void MainFrame::OnIsoValueChange(wxScrollEvent& event)
+{
+    // Just update the display, don't rebuild scene
+    float isoValue = (float)m_isoValue->GetValue() / 100.0f;
+    m_isoValueText->SetLabel(wxString::Format(_T("%.2f"), isoValue));
+}
 
+void MainFrame::OnIsoValueRelease(wxScrollEvent& event)
+{
+    // Update display and rebuild scene when slider is released
+    float isoValue = (float)m_isoValue->GetValue() / 100.0f;
+    m_isoValueText->SetLabel(wxString::Format(_T("%.2f"), isoValue));
+    m_canvas->SetIsoValue(isoValue);
+}
 //************************************************************
 // GLCanvas Implementation
 //************************************************************
@@ -355,11 +388,12 @@ BEGIN_EVENT_TABLE(GLCanvas, wxGLCanvas)
     EVT_LEFT_UP(GLCanvas::OnMouseUp)
     EVT_MOTION(GLCanvas::OnMouseMove)
     EVT_MOUSEWHEEL(GLCanvas::OnMouseWheel)
+	EVT_KEY_DOWN(GLCanvas::OnKeyDown)
 END_EVENT_TABLE()
 
 GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos, 
     const wxSize& size, long style, const wxString& name)
-    : wxGLCanvas(parent, id, pos, size, style | wxFULL_REPAINT_ON_RESIZE, name, attributeList)
+    : wxGLCanvas(parent, id, pos, size, style | wxFULL_REPAINT_ON_RESIZE | wxWANTS_CHARS, name, attributeList)
 {
     // Initialize view parameters
 
@@ -388,10 +422,10 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     // Initialize mesh objects
     m_displayList = 0;
     m_useMarchingCubes = true;
-    m_baseResolution = 8.0f;  // Default value
+    m_baseResolution = 4.0f;  // Default value
     
     // Initialize MarchingCubes parameters
-    m_fieldType = MarchingCubes::NOISE;
+    m_fieldType = MarchingCubes::TERRAIN;
     m_isoValue = 0.0f;
     m_resolution = 8; // integer choice value
     m_objectCenter = Vector3(0, 0, 0);
@@ -672,19 +706,30 @@ void GLCanvas::SetFieldType(MarchingCubes::FieldType type)
 void GLCanvas::SetIsoValue(float value)
 {
     m_isoValue = value;
+    MarchingCubes::isoLevel = value;
     RebuildScene();
 }
 
 void GLCanvas::SetResolution(int resolution)
 {
-	m_baseResolution = (float)resolution;
+    m_baseResolution = (float)resolution;
     MarchingCubes::baseResolution = m_baseResolution;
-	if (m_type == MarchingCubes::CUSTOM_SCENE
-			&& MarchingCubes::field_type == MarchingCubes::TERRAIN) {
-		LODCalculator::s_terrainDetailScale = 0.5f+ (resolution - 4) / 28.0f * 1.5f;
-		std::cout << "Terrain detail scale: "
-				<< LODCalculator::s_terrainDetailScale << std::endl;
-	}
+    
+    if (m_type == MarchingCubes::CUSTOM_SCENE
+            && MarchingCubes::field_type == MarchingCubes::TERRAIN) {
+        LODCalculator::s_terrainDetailScale = 0.5f + (resolution - 2) / 30.0f * 1.5f;
+        std::cout << "Terrain detail scale: "
+                << LODCalculator::s_terrainDetailScale << std::endl;
+        
+        // For terrain, just update incrementally instead of rebuilding
+        if (m_cameraMode == FPS) {
+            updateTerrainIncremental();
+            Refresh();
+            return;  // Don't rebuild scene
+        }
+    }
+    
+    // For non-terrain scenes, rebuild is necessary
     RebuildScene();
 }
 
@@ -732,7 +777,6 @@ void GLCanvas::SetSceneType(MarchingCubes::SceneType type)
 void GLCanvas::RebuildScene()
 {
     auto startTime = std::chrono::high_resolution_clock::now();
-
     // Set camera mode FIRST based on scene type
 	if (m_type == MarchingCubes::CUSTOM_SCENE && MarchingCubes::field_type == MarchingCubes::TERRAIN) {
 		std::cout<<"MODE=FPS"<<std::endl;
@@ -923,10 +967,10 @@ void GLCanvas::generateTerrainGrid() {
 void GLCanvas::generateTerrainGrid() {
     float radYaw = m_fpsYaw * M_PI / 180.0f;
     
-    float fovHorizontal = 70.0f * M_PI / 180.0f;
-    float nearDist = 3.0f;
-    float farDist = 50.0f;
-    float patchSize = 3.0f;
+    float fovHorizontal = LODCalculator::s_fovHorizontal;
+    float nearDist = LODCalculator::s_nearDist;
+    float farDist = LODCalculator::s_nearDist;
+    float patchSize = 4.0f;
     
     int patchCount = 0;
     int depthSteps = 20;
@@ -1004,9 +1048,9 @@ void GLCanvas::updateTerrainIncremental() {
     Vector3 posChange = m_fpsPosition - m_lastTerrainPosition;
     float posDist = sqrt(posChange.x * posChange.x + posChange.z * posChange.z);
     
-    if (yawChange < 10.0f && posDist < 2.0f) {
-        return;
-    }
+//    if (yawChange < 10.0f && posDist < 2.0f) {
+//        return;
+//    }
     
     std::cout << "Incremental update: yaw Δ=" << yawChange << "° pos Δ=" << posDist << std::endl;
     
@@ -1181,39 +1225,7 @@ void GLCanvas::OnMouseDown(wxMouseEvent& event)
     m_dragging = true;
     CaptureMouse();
 }
-/*
-void GLCanvas::OnMouseUp(wxMouseEvent& event)
-{
-    if (m_dragging)
-    {
-        m_dragging = false;
-        ReleaseMouse();
-        
-        if (m_type == MarchingCubes::CUSTOM_SCENE && m_cameraMode == FPS) {
-            float yawChange = abs(m_fpsYaw - m_lastTerrainYaw);
-            
-            // Only regenerate if rotation is significant
-            if (yawChange > 30.0f) {
-                std::cout << "Large rotation (" << yawChange << "°) - regenerating all terrain" << std::endl;
-                
-                m_scene.reset(new MarchingCubesScene());
-                m_scene->setViewpoint(m_fpsPosition);
-                generateTerrainGrid();
-                
-                auto mcTriangles = m_scene->generateScene(true);
-                ConvertMarchingCubesTriangles(mcTriangles);
-                MakeDisplayList();
-                
-                m_lastTerrainYaw = m_fpsYaw;
-            } else {
-                std::cout << "Small rotation (" << yawChange << "°) - keeping existing terrain" << std::endl;
-            }
-        }
-        
-        Refresh();
-    }
-}
-*/
+
 void GLCanvas::OnMouseUp(wxMouseEvent& event)
 {
     if (m_dragging)
@@ -1281,4 +1293,72 @@ void GLCanvas::OnMouseWheel(wxMouseEvent& event)
     }
     
     Refresh();
+}
+
+void GLCanvas::OnKeyDown(wxKeyEvent& event)
+{
+    if (m_cameraMode != FPS) {
+        event.Skip();
+        return;
+    }
+    
+    float moveSpeed = 1.0f;
+    float radYaw = m_fpsYaw * M_PI / 180.0f;
+    Vector3 forward(-sin(radYaw), 0, -cos(radYaw));
+    Vector3 right(-forward.z, 0, forward.x);
+    
+    bool moved = false;
+    
+    switch(event.GetKeyCode()) {
+        case WXK_UP:  // Move forward (was 'W')
+            m_fpsPosition = m_fpsPosition + forward * moveSpeed;
+            moved = true;
+            break;
+            
+        case WXK_DOWN:  // Move backward (was 'S')
+            m_fpsPosition = m_fpsPosition + forward * (-moveSpeed);
+            moved = true;
+            break;
+            
+        case WXK_LEFT:  // Move down altitude (was 'Q')
+            m_fpsPosition.y -= moveSpeed;
+            if (m_fpsPosition.y < 0.5f) m_fpsPosition.y = 0.5f;
+            moved = true;
+            break;
+            
+        case WXK_RIGHT:  // Move up altitude (was 'E')
+            m_fpsPosition.y += moveSpeed;
+            if (m_fpsPosition.y > 50.0f) m_fpsPosition.y = 50.0f;
+            moved = true;
+            break;
+            
+        default:
+            event.Skip();
+            return;
+    }
+    
+    //if (moved) {
+        // REPLACE THIS ENTIRE SECTION:
+        // Keep distances reasonable at all heights using square root scaling
+        float heightFactor = std::sqrt(m_fpsPosition.y / 2.0f);
+        heightFactor = std::max(0.5f, std::min(3.0f, heightFactor));
+        
+        LODCalculator::s_nearDist = 3.0f * heightFactor;
+        LODCalculator::s_farDist = 50.0f * heightFactor;
+        
+        std::cout << "Camera at (" << m_fpsPosition.x << ", " << m_fpsPosition.y 
+                  << ", " << m_fpsPosition.z << ") - near:" << LODCalculator::s_nearDist 
+                  << " far:" << LODCalculator::s_farDist << std::endl;
+        
+        // Force update on significant height changes
+        Vector3 posChange = m_fpsPosition - m_lastTerrainPosition;
+        float verticalChange = abs(posChange.y);
+        
+        //if (verticalChange > 1.0f) {
+            updateTerrainIncremental();
+        //}
+        
+        m_scene->setViewpoint(m_fpsPosition);
+        Refresh();
+   // }
 }

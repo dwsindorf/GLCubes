@@ -105,14 +105,18 @@ float terrain3D(float x, float y, float z) {
 SurfaceFunction MarchingCubes::field = &noisySphere;
 FastVertexCache MarchingCubes::cache;
 FastVertexCache* MarchingCubes::activeCachePtr = &MarchingCubes::cache;
-MarchingCubes::FieldType MarchingCubes::field_type = INIT;
-MarchingCubes::SceneType MarchingCubes::scene_type = SINGLE_OBJECT;
+MarchingCubes::FieldType MarchingCubes::field_type = TERRAIN;
+MarchingCubes::SceneType MarchingCubes::scene_type = CUSTOM_SCENE;
 Vector3 MarchingCubes::currentObjectCenter;
 bool MarchingCubes::useSmoothedNormals = false;
 float MarchingCubes::baseResolution=8.0f;
+float MarchingCubes::isoLevel = 0.0f;
+
 std::map<int, int> LODCalculator::s_lodStats;
 float LODCalculator::s_terrainDetailScale=1.0f;
-
+float LODCalculator::s_fovHorizontal = 70.0f * M_PI / 180.0f;
+float LODCalculator::s_nearDist = 3.0f;
+float LODCalculator::s_farDist = 80.0f;
 
 void MarchingCubes::setField(FieldType newtype) {
     switch(newtype) {

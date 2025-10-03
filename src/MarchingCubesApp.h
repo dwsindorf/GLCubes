@@ -55,12 +55,13 @@ class MainFrame : public wxFrame
     wxTextCtrl *m_frameRate;
     wxChoice *m_fieldType;
     wxSlider *m_isoValue;
-    wxSpinCtrl *m_resolution;
+    wxChoice *m_resolution;
     wxBoxSizer *m_topSizer;
     wxChoice *m_sceneType;    
     wxTextCtrl *m_buildTime;
     wxTextCtrl *m_memoryUsage;
     wxTextCtrl *m_triangleCount;
+    wxStaticText *m_isoValueText;  // Add this
     GLCanvas *m_canvas;
 
 public:
@@ -76,8 +77,7 @@ public:
     void OnGenerateMesh(wxCommandEvent& event);
     void OnSaveOBJ(wxCommandEvent& event);
     void OnFieldType(wxCommandEvent& event);
-    void OnIsoValue(wxCommandEvent& event);
-    void OnResolution(wxSpinEvent& event);
+    void OnResolution(wxCommandEvent& event);
     void OnSceneType(wxCommandEvent& event);
     
     void OnUpdateWireframe(wxUpdateUIEvent& event);
@@ -86,6 +86,8 @@ public:
 
     void StartTimer();
     void UpdatePerformanceStats(double timeSeconds, size_t memoryMB, size_t triangles);
+    void OnIsoValueChange(wxScrollEvent& event);
+    void OnIsoValueRelease(wxScrollEvent& event);
 
 private:
     DECLARE_EVENT_TABLE()
@@ -247,6 +249,7 @@ public:
     void OnMouseMove(wxMouseEvent& event);
     void OnMouseUp(wxMouseEvent& event);
     void OnMouseWheel(wxMouseEvent& event);
+    void OnKeyDown(wxKeyEvent& event);
 
 private:
     DECLARE_EVENT_TABLE()
