@@ -185,6 +185,7 @@ private:
     
     std::map<std::string, MarchingCubesObject*> objectMap;
     Vector3 viewpoint;
+    std::map<std::pair<int,int>, std::string> m_activePatches;
     
 public:
     std::vector<MarchingCubesObject*> objects;
@@ -199,6 +200,13 @@ public:
     void removeObject(const std::string &name);
     bool hasObject(const std::string &name) const;
     std::vector<std::string> getObjectNames() const;
+    void generateTerrainPatches(const Vector3& viewPosition, float yaw,
+                                    float fovHorizontal, float nearDist, 
+                                    float farDist, float patchSize);
+    void updateTerrainIncremental(const Vector3& currentPos, float currentYaw,
+                                      const Vector3& lastPos, float lastYaw,
+                                      float fovHorizontal, float nearDist,
+                                      float farDist, float patchSize);
 };
 
 #endif

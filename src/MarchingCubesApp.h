@@ -136,7 +136,6 @@ class GLCanvas : public wxGLCanvas
 	};
 	CameraMode m_cameraMode;
 
-	std::map<std::pair<int,int>, std::string> m_activePatches;  // (depth, width) -> patch name
 	float m_lastTerrainYaw;
 	Vector3 m_lastTerrainPosition;
 	
@@ -192,10 +191,8 @@ class GLCanvas : public wxGLCanvas
     void ConvertMarchingCubesTriangles(const std::vector<Triangle>& mcTriangles);
     void RenderMesh();
     void CalculateFrameRate();
-    void generateTerrainGrid();
     void updatePerformanceDisplay(long buildTimeMs, size_t triangleCount);
     Vector3 getOpenGLCameraPosition();
-    void updateTerrainIncremental();
 public:
     int m_timerInterval;
     bool m_running;

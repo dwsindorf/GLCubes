@@ -327,7 +327,7 @@ void LODCalculator::printStats(int totalPatches) {
         std::cout << "  Resolution " << pair.first << ": " 
                   << pair.second << " patches ("
                   << (100.0f * pair.second / totalPatches) << "%)" 
-                  << std::endl;
+                  << " voxels:"<<pair.second*pair.first*pair.first<<std::endl;
     }
 }
 
@@ -889,4 +889,130 @@ std::vector<std::string> MarchingCubesScene::getObjectNames() const {
         names.push_back(pair.first);
     }
     return names;
+}
+void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, float yaw,
+                                                float fovHorizontal, float nearDist, 
+                                                float farDist, float patchSize) {
+    float radYaw = yaw * M_PI / 180.0f;
+    
+    int patchCount = 0;
+    int depthSteps = 20;
+    
+    m_activePatches.clear();
+    std::set<std::string> generatedPatches;
+    
+    // Define cross-pattern neighbors (center + 4 cardinal directions)
+    int neighbors[][2] = {{0,0}, {-1,0}, {1,0}, {0,-1}, {0,1}};
+    
+    for (int d = 0; d < depthSteps; d++) {
+        float t = (float)d / (depthSteps - 1);
+        float dist = nearDist + t * (farDist - nearDist);
+        
+        float width = dist * tan(fovHorizontal / 2.0f) * 1.4f;
+        int patchesAcross = (int)ceil(2.0f * width / patchSize) + 4;
+        
+        for (int w = -patchesAcross/2; w <= patchesAcross/2; w++) {
+            Vector3 viewPos(w * patchSize, 0, -dist);
+            
+            float worldX = viewPos.x * cos(radYaw) - viewPos.z * sin(radYaw);
+            float worldZ = viewPos.x * sin(radYaw) + viewPos.z * cos(radYaw);
+            
+            int gridX = (int)round((viewPosition.x + worldX) / patchSize);
+            int gridZ = (int)round((viewPosition.z + worldZ) / patchSize);
+            
+            // Add cross-pattern neighbors
+            for (int i = 0; i < 5; i++) {
+                int nx = gridX + neighbors[i][0];
+                int nz = gridZ + neighbors[i][1];
+                
+                std::string name = "patch_" + std::to_string(nx) + "_" + std::to_string(nz);
+                
+                if (generatedPatches.find(name) == generatedPatches.end()) {
+                    Vector3 worldPos(nx * patchSize, 0, nz * patchSize);
+                    Vector3 size(patchSize, patchSize * 0.5f, patchSize);
+                    
+                    addObject(worldPos, size, name);
+                    m_activePatches[std::make_pair(d, w)] = name;
+                    generatedPatches.insert(name);
+                    patchCount++;
+                }
+            }
+        }
+    }
+    
+    std::cout << "Generated " << patchCount << " terrain patches" << std::endl;
+}
+
+void MarchingCubesScene::updateTerrainIncremental(const Vector3& currentPos, float currentYaw,
+                                                  const Vector3& lastPos, float lastYaw,
+                                                  float fovHorizontal, float nearDist,
+                                                  float farDist, float patchSize) {
+    float yawChange = abs(currentYaw - lastYaw);
+    Vector3 posChange = currentPos - lastPos;
+    float posDist = sqrt(posChange.x * posChange.x + posChange.z * posChange.z);
+    
+    if (yawChange < 10.0f && posDist < 2.0f) {
+        return;
+    }
+    
+    std::cout << "Incremental update: yaw Δ=" << yawChange << "° pos Δ=" << posDist << std::endl;
+    
+    float radYaw = currentYaw * M_PI / 180.0f;
+    int depthSteps = 20;
+    
+    std::set<std::string> desiredPatchNames;
+    int neighbors[][2] = {{0,0}, {-1,0}, {1,0}, {0,-1}, {0,1}};
+    
+    for (int d = 0; d < depthSteps; d++) {
+        float t = (float)d / (depthSteps - 1);
+        float dist = nearDist + t * (farDist - nearDist);
+        float width = dist * tan(fovHorizontal / 2.0f) * 1.4f;
+        int patchesAcross = (int)ceil(2.0f * width / patchSize) + 4;
+        
+        for (int w = -patchesAcross/2; w <= patchesAcross/2; w++) {
+            Vector3 viewPos(w * patchSize, 0, -dist);
+            
+            float worldX = currentPos.x + viewPos.x * cos(radYaw) - viewPos.z * sin(radYaw);
+            float worldZ = currentPos.z + viewPos.x * sin(radYaw) + viewPos.z * cos(radYaw);
+            
+            int gridX = (int)round(worldX / patchSize);
+            int gridZ = (int)round(worldZ / patchSize);
+            
+            for (int i = 0; i < 5; i++) {
+                std::string name = "patch_" + std::to_string(gridX + neighbors[i][0]) + 
+                                  "_" + std::to_string(gridZ + neighbors[i][1]);
+                desiredPatchNames.insert(name);
+            }
+        }
+    }
+    
+    // Get current patches
+    std::vector<std::string> currentPatchNames = getObjectNames();
+    std::set<std::string> currentSet(currentPatchNames.begin(), currentPatchNames.end());
+    
+    // Remove old patches
+    int removed = 0;
+    for (const std::string& name : currentPatchNames) {
+        if (desiredPatchNames.find(name) == desiredPatchNames.end()) {
+            removeObject(name);
+            removed++;
+        }
+    }
+    
+    // Add new patches
+    int added = 0;
+    for (const std::string& name : desiredPatchNames) {
+        if (currentSet.find(name) == currentSet.end()) {
+            int gridX, gridZ;
+            if (sscanf(name.c_str(), "patch_%d_%d", &gridX, &gridZ) == 2) {
+                Vector3 worldPos(gridX * patchSize, 0, gridZ * patchSize);
+                Vector3 size(patchSize, patchSize * 0.5f, patchSize);
+                addObject(worldPos, size, name);
+                added++;
+            }
+        }
+    }
+   
+    std::cout << "Removed " << removed << " patches, added " << added 
+              << " patches (total: " << desiredPatchNames.size() << ")" << std::endl;
 }
