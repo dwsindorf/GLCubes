@@ -2,22 +2,77 @@
 #include <fstream>
 #include <cmath>
 
+// Cube constructor
+Cube::Cube(Vector3 pos, float s) : position(pos), size(s) {}
+
+// FastVertexCache implementation
+FastVertexCache::FastVertexCache() : hits(0), misses(0) {}
+
+uint64_t FastVertexCache::makeKey(float x, float y, float z) {
+    float snap = 0.001f;
+    int ix = (int)(round(x / snap) * 1000);
+    int iy = (int)(round(y / snap) * 1000); 
+    int iz = (int)(round(z / snap) * 1000);
+    uint64_t key = ((uint64_t)(ix & 0x1FFFFF) << 42) |
+                   ((uint64_t)(iy & 0x1FFFFF) << 21) |
+                   ((uint64_t)(iz & 0x1FFFFF));
+    return key;
+}
+
+float FastVertexCache::getValue(float x, float y, float z) {
+    uint64_t key = makeKey(x, y, z);
+    auto it = cache.find(key);
+    if (it != cache.end()) {
+        hits++;
+        return it->second;
+    }
+    misses++;
+    float value = scalarField(x, y, z);
+    cache[key] = value;
+    return value;
+}
+
+void FastVertexCache::clear() {
+    cache.clear();
+    hits = misses = 0;
+}
+
+int FastVertexCache::getCacheSize() const {
+    return cache.size();
+}
+
+void FastVertexCache::printStats() {
+    float hitRate = (hits + misses > 0) ? (float)hits / (hits + misses) * 100.0f : 0.0f;
+    std::cout << "  FastCache: " << (hits + misses) << " calls, " << hits
+              << " hits, " << misses << " misses (" << hitRate
+              << "% hit rate) Memory: ~" << (getCacheSize() * 12.0) / (1024.0 * 1024.0) << " MB" << std::endl;
+}
+
+uint64_t FastVertexCache::getVertexKey(const Vector3& v) {
+    return makeKey(v.x, v.y, v.z);
+}
+
+void FastVertexCache::printMemoryUsage() {
+    size_t entries = cache.size();
+    size_t dataSize = entries * (sizeof(uint64_t) + sizeof(float));
+    size_t estimatedTotal = dataSize * 2;
+    std::cout << "Cache entries: " << entries << std::endl;
+    std::cout << "Data size: " << (float)dataSize / (1024 * 1024) << " MB" << std::endl;
+    std::cout << "Estimated total: " << (float)estimatedTotal / (1024 * 1024) << " MB" << std::endl;
+}
+
+// Scalar field functions
 float sphere(float x, float y, float z) {
     float radius = 1.0f;
-    
-    // Use object-relative coordinates
     float objX = x - MarchingCubes::currentObjectCenter.x;
     float objY = y - MarchingCubes::currentObjectCenter.y;
     float objZ = z - MarchingCubes::currentObjectCenter.z;
-    
     float distance = sqrt(objX*objX + objY*objY + objZ*objZ);
     return radius - distance;
 }
 
 float cube(float x, float y, float z) {
     float size = 1.0f;
-    
-    // Use object-relative coordinates
     float objX = x - MarchingCubes::currentObjectCenter.x;
     float objY = y - MarchingCubes::currentObjectCenter.y;
     float objZ = z - MarchingCubes::currentObjectCenter.z;
@@ -64,59 +119,55 @@ float noisySphere(float x, float y, float z) {
     return baseSphere + noiseValue;
 }
 
-float terrain(float x, float y, float z) {
-    // Generate consistent terrain height regardless of patch
-    static PerlinNoise terrainNoise(12345);
-    
-    // Multi-octave terrain generation
-    float height = 0;
-    float scale = 0.2f;  // Terrain frequency
-    float amplitude = 3.0f;
-    
-    height += terrainNoise.octaveNoise(x * scale, 0, z * scale, 6, 0.7f) * amplitude;
-    
-    // Return signed distance: positive above surface, negative below
-    return height - y;
-}
-
-//#define TEST
 float terrain3D(float x, float y, float z) {
-#ifdef TEST
-	return (1.0f - y) * 0.5f;
-#else
     static PerlinNoise noise1(12345);
     static PerlinNoise noise2(67890);
     
-    // Reduced complexity - fewer octaves and layers
     float scale1 = 0.3f;
     float scale2 = 0.8f;
      
-    // Simpler terrain with fewer octaves
-    float terrain = noise1.octaveNoise(x * scale1, y * scale1 * 0.2f, z * scale1, 2, 0.5f) * 2.0f; // Reduced from 4 octaves to 2
-    float caves = noise2.octaveNoise(x * scale2, y * scale2, z * scale2, 4, 0.3f) * 1.0f; // Reduced from 3 octaves to 1
+    float terrain = noise1.octaveNoise(x * scale1, y * scale1 * 0.2f, z * scale1, 2, 0.5f) * 2.0f;
+    float caves = noise2.octaveNoise(x * scale2, y * scale2, z * scale2, 4, 0.3f) * 1.0f;
     
     float density = 0.5*terrain + caves;
     density += (1.0f - y) * 0.5f;
     
     return density;
-#endif
 }
+
 // Static variable definitions
 SurfaceFunction MarchingCubes::field = &noisySphere;
 FastVertexCache MarchingCubes::cache;
 FastVertexCache* MarchingCubes::activeCachePtr = &MarchingCubes::cache;
-MarchingCubes::FieldType MarchingCubes::field_type = TERRAIN;
-MarchingCubes::SceneType MarchingCubes::scene_type = CUSTOM_SCENE;
+MarchingCubes::FieldType MarchingCubes::field_type = MarchingCubes::TERRAIN;
+MarchingCubes::SceneType MarchingCubes::scene_type = MarchingCubes::CUSTOM_SCENE;
 Vector3 MarchingCubes::currentObjectCenter;
 bool MarchingCubes::useSmoothedNormals = false;
-float MarchingCubes::baseResolution=8.0f;
+float MarchingCubes::baseResolution = 8.0f;
 float MarchingCubes::isoLevel = 0.0f;
 
 std::map<int, int> LODCalculator::s_lodStats;
-float LODCalculator::s_terrainDetailScale=1.0f;
+float LODCalculator::s_terrainDetailScale = 1.0f;
 float LODCalculator::s_fovHorizontal = 70.0f * M_PI / 180.0f;
 float LODCalculator::s_nearDist = 3.0f;
 float LODCalculator::s_farDist = 80.0f;
+
+// MarchingCubes implementation
+void MarchingCubes::setActiveCache(FastVertexCache* cachePtr) {
+    activeCachePtr = cachePtr;
+}
+
+void MarchingCubes::restoreDefaultCache() {
+    activeCachePtr = &cache;
+}
+
+FastVertexCache& MarchingCubes::getActiveCache() {
+    return activeCachePtr ? *activeCachePtr : cache;
+}
+
+void MarchingCubes::clearCache() {
+    cache.clear();
+}
 
 void MarchingCubes::setField(FieldType newtype) {
     switch(newtype) {
@@ -135,6 +186,7 @@ void MarchingCubes::setField(FieldType newtype) {
         break;
     }
 }
+
 Vector3 MarchingCubes::interpolateVertex(const Vector3& p1, const Vector3& p2, float val1, float val2, float isolevel) {
     if (std::abs(isolevel - val1) < 0.00001f) return p1;
     if (std::abs(isolevel - val2) < 0.00001f) return p2;
@@ -154,7 +206,6 @@ void MarchingCubes::addTriangle(const Vector3& v1, const Vector3& v2, const Vect
     tri.vertices[1] = v2;
     tri.vertices[2] = v3;
     
-    // Calculate normal
     Vector3 edge1 = v2 - v1;
     Vector3 edge2 = v3 - v1;
     tri.normal = Vector3(
@@ -188,16 +239,13 @@ std::vector<Triangle> MarchingCubes::generateMesh(
     float stepY = (maxY - minY) / resolutionY;
     float stepZ = (maxZ - minZ) / resolutionZ;
     
-    // Edge vertex mappings (cube edges to vertices)
     int edgeVertices[12][2] = {
-        {0,1}, {1,2}, {2,3}, {3,0}, // Bottom face edges
-        {4,5}, {5,6}, {6,7}, {7,4}, // Top face edges  
-        {0,4}, {1,5}, {2,6}, {3,7}  // Vertical edges
+        {0,1}, {1,2}, {2,3}, {3,0},
+        {4,5}, {5,6}, {6,7}, {7,4},
+        {0,4}, {1,5}, {2,6}, {3,7}
     };
  
-    SurfaceFunction surface;
-
-    surface = [](float x, float y, float z) -> float {
+    SurfaceFunction surface = [](float x, float y, float z) -> float {
         return MarchingCubes::getActiveCache().getValue(x, y, z);
     };
      
@@ -207,7 +255,6 @@ std::vector<Triangle> MarchingCubes::generateMesh(
                 Vector3 cubeVertices[8];
                 float cubeValues[8];
                 
-                // Define cube vertices
                 float px = minX + x * stepX;
                 float py = minY + y * stepY;
                 float pz = minZ + z * stepZ;
@@ -221,13 +268,10 @@ std::vector<Triangle> MarchingCubes::generateMesh(
                 cubeVertices[6] = Vector3(px + stepX, py + stepY, pz + stepZ);
                 cubeVertices[7] = Vector3(px, py + stepY, pz + stepZ);
  
-                
-                // Sample scalar field at cube vertices
                 for (int i = 0; i < 8; i++) {
                     cubeValues[i] = surface(cubeVertices[i].x, cubeVertices[i].y, cubeVertices[i].z);
                 }
                 
-                // Determine cube configuration
                 int cubeIndex = 0;
                 for (int i = 0; i < 8; i++) {
                     if (cubeValues[i] < isolevel) {
@@ -235,14 +279,12 @@ std::vector<Triangle> MarchingCubes::generateMesh(
                     }
                 }
                 
-                // Skip if voxel is entirely inside or outside
 #ifdef CULL_CUBES
                 if (edgeTable[cubeIndex] == 0) {
                     continue;
                 }
 #endif
               
-                // Find intersection points on edges
                 Vector3 vertList[12];
                 for (int i = 0; i < 12; i++) {
                     if (edgeTable[cubeIndex] & (1 << i)) {
@@ -255,7 +297,6 @@ std::vector<Triangle> MarchingCubes::generateMesh(
                     }
                 }
                 
-                // Generate triangles for this cube
                 generateTrianglesForCube(cubeIndex, vertList, triangles);
             }
         }
@@ -263,4 +304,589 @@ std::vector<Triangle> MarchingCubes::generateMesh(
     
     return triangles;
 }
+// LODParameters implementation
+void LODParameters::printStats() {
+    std::cout << "  VoxelSize: " << effectiveDetail << "  Voxels per cube: " << resolution << "^3 = "
+              << (resolution * resolution * resolution) << std::endl;
+}
 
+// LODCalculator implementation
+void LODCalculator::resetStats() {
+    s_lodStats.clear();
+}
+
+void LODCalculator::recordLOD(int resolution) {
+    s_lodStats[resolution]++;
+}
+
+void LODCalculator::printStats(int totalPatches) {
+    if (s_lodStats.empty()) return;
+    
+    std::cout << "LOD Distribution:" << std::endl;
+    for (const auto& pair : s_lodStats) {
+        std::cout << "  Resolution " << pair.first << ": " 
+                  << pair.second << " patches ("
+                  << (100.0f * pair.second / totalPatches) << "%)" 
+                  << std::endl;
+    }
+}
+
+LODParameters LODCalculator::calculateLOD(const Vector3& objectCenter, const Vector3& objectSize, const Vector3& viewpoint) {
+    float distance = (objectCenter - viewpoint).length();
+    
+    LODParameters lod;
+    
+    if (MarchingCubes::scene_type == MarchingCubes::CUSTOM_SCENE) {
+        lod.cubeSize = objectSize.x;
+        
+        float distanceRatio = s_nearDist / distance;
+        float idealResolution = 64.0f * distanceRatio * s_terrainDetailScale;
+        
+        lod.resolution = 1;
+        for (int r = 64; r >= 1; r /= 2) {
+            if (idealResolution >= r * 0.7f) {
+                lod.resolution = r;
+                break;
+            }
+        }
+        
+        recordLOD(lod.resolution);
+        lod.effectiveDetail = lod.cubeSize / lod.resolution;
+    } else {
+        float cubeSize = 0.25f;
+        float referenceDistance = 5.0f;
+        int resolution = (int)(MarchingCubes::baseResolution * referenceDistance / distance);
+        resolution = std::max(2, std::min(32, resolution));
+        
+        lod.cubeSize = cubeSize;
+        lod.resolution = resolution;
+        lod.effectiveDetail = cubeSize / resolution;
+    }
+    
+    return lod;
+}
+
+// MarchingCubesObject implementation
+MarchingCubesObject::MarchingCubesObject(Vector3 pos, Vector3 sz, std::string nm) 
+    : center(pos), size(sz), name(nm) {}
+
+std::string MarchingCubesObject::getName() const { 
+    return name; 
+}
+
+size_t MarchingCubesObject::getCacheSize() const { 
+    return cache.getCacheSize(); 
+}
+
+Vector3 MarchingCubesObject::getCenter() const { 
+    return center; 
+}
+
+Vector3 MarchingCubesObject::getSize() const { 
+    return size; 
+}
+
+std::vector<Cube> MarchingCubesObject::subdivideVolume(const Vector3& boundsMin, const Vector3& boundsMax, float cubeSize) {
+    std::vector<Cube> cubes;
+    
+    Vector3 center = (boundsMin + boundsMax) * 0.5f;
+    Vector3 totalSize = boundsMax - boundsMin;
+    
+    int cubesPerDim = (int)round(totalSize.x / cubeSize);
+    float actualCubeSize = totalSize.x / cubesPerDim;
+    
+    Vector3 startPos = boundsMin;
+    
+    for (int x = 0; x < cubesPerDim; x++) {
+        for (int y = 0; y < cubesPerDim; y++) {
+            for (int z = 0; z < cubesPerDim; z++) {
+                Vector3 cubePos = startPos + Vector3(x * actualCubeSize, y * actualCubeSize, z * actualCubeSize);
+                cubes.push_back(Cube(cubePos, actualCubeSize));
+            }
+        }
+    }
+    
+    return cubes;
+}
+
+std::vector<Cube> MarchingCubesObject::cullEmptyCubes(const std::vector<Cube>& cubes, float isolevel) {
+    std::vector<Cube> activeCubes;
+    stats.culledCubes = 0;
+    stats.totalCubes = cubes.size();
+    
+    for (const Cube& cube : cubes) {
+        if (cubeIntersectsSurface(cube, isolevel)) {
+            activeCubes.push_back(cube);
+        } else {
+            stats.culledCubes++;
+        }
+    }
+    return activeCubes;
+}
+
+bool MarchingCubesObject::cubeIntersectsSurface(const Cube& cube, float isolevel) {
+    Vector3 corners[8] = {
+        Vector3(cube.position.x, cube.position.y, cube.position.z),
+        Vector3(cube.position.x + cube.size, cube.position.y, cube.position.z),
+        Vector3(cube.position.x + cube.size, cube.position.y + cube.size, cube.position.z),
+        Vector3(cube.position.x, cube.position.y + cube.size, cube.position.z),
+        Vector3(cube.position.x, cube.position.y, cube.position.z + cube.size),
+        Vector3(cube.position.x + cube.size, cube.position.y, cube.position.z + cube.size),
+        Vector3(cube.position.x + cube.size, cube.position.y + cube.size, cube.position.z + cube.size),
+        Vector3(cube.position.x, cube.position.y + cube.size, cube.position.z + cube.size)
+    };
+    
+    float tolerance = cube.size * 0.5f;
+    bool hasInside = false, hasOutside = false;
+    
+    for (int i = 0; i < 8; i++) {
+        float value = cache.getValue(corners[i].x, corners[i].y, corners[i].z);
+        if (value < isolevel + tolerance) hasInside = true;
+        if (value >= isolevel - tolerance) hasOutside = true;
+    }
+    
+    return hasInside && hasOutside;
+}
+
+std::vector<Triangle> MarchingCubesObject::generateMeshWithSpatialCulling(
+    const Vector3& boundsMin, const Vector3& boundsMax,
+    float cubeSize, int resolution, float isolevel) {
+    
+    auto start = std::chrono::high_resolution_clock::now();
+    
+    std::vector<Cube> candidateCubes = subdivideVolume(boundsMin, boundsMax, cubeSize);
+    
+#ifdef CULL_CUBES
+    std::vector<Cube> activeCubes = cullEmptyCubes(candidateCubes, isolevel);
+#else
+    std::vector<Cube> activeCubes = candidateCubes;
+#endif
+    
+    auto end = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
+    stats.treetime = duration.count();
+    
+    std::vector<Triangle> allTriangles;
+    MarchingCubes mc;
+    
+    for (const Cube& cube : activeCubes) {
+        std::vector<Triangle> cubeTriangles = mc.generateMesh(
+            cube.position.x, cube.position.x + cube.size,
+            cube.position.y, cube.position.y + cube.size,
+            cube.position.z, cube.position.z + cube.size,
+            resolution, resolution, resolution, cube.size, isolevel
+        );
+        allTriangles.insert(allTriangles.end(), cubeTriangles.begin(), cubeTriangles.end());
+    }
+    
+    end = std::chrono::high_resolution_clock::now();
+    duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
+    stats.proctime = duration.count() - stats.treetime;
+    
+    return allTriangles;
+}
+
+std::vector<Triangle> MarchingCubesObject::generateMesh(const Vector3& viewpoint) {
+    resetStats();
+    auto startTime = std::chrono::high_resolution_clock::now();
+    
+    cache.scalarField = MarchingCubes::field;
+    MarchingCubes::activeCachePtr = &cache;
+    MarchingCubes::currentObjectCenter = center;
+
+    lod = LODCalculator::calculateLOD(center, size, viewpoint);
+            
+    float noisePadding = std::max(0.5f, 0.8f + (8.0f - lod.resolution) * 0.1f);
+    Vector3 paddedSize = size + Vector3(noisePadding, noisePadding, noisePadding);
+    
+    Vector3 boundsMin = center - paddedSize * 0.5f;
+    Vector3 boundsMax = center + paddedSize * 0.5f;
+    
+    auto triangles = generateMeshWithSpatialCulling(boundsMin, boundsMax, lod.cubeSize, lod.resolution, MarchingCubes::isoLevel);
+
+    if (MarchingCubes::useSmoothedNormals) {
+        generateSmoothNormals(triangles);
+    }
+    
+    auto endTime = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::microseconds>(endTime - startTime);
+    stats.runtime = duration.count();
+    stats.trianglesGenerated = triangles.size();
+    stats.totalMemory = getCacheSize() * 12;
+    
+    return triangles;
+}
+
+void MarchingCubesObject::keepLargestComponent(std::vector<Triangle>& triangles) {
+    if (triangles.empty()) return;
+
+    std::unordered_map<uint64_t, std::vector<size_t>> vertexToTriangles;
+    for (size_t i = 0; i < triangles.size(); i++) {
+        for (int v = 0; v < 3; v++) {
+            uint64_t key = cache.getVertexKey(triangles[i].vertices[v]);
+            vertexToTriangles[key].push_back(i);
+        }
+    }
+
+    std::vector<bool> visited(triangles.size(), false);
+    std::vector<std::vector<size_t>> components;
+
+    for (size_t i = 0; i < triangles.size(); i++) {
+        if (!visited[i]) {
+            std::vector<size_t> component;
+            floodFillComponent(i, triangles, vertexToTriangles, visited, component);
+            components.push_back(component);
+        }
+    }
+
+    if (components.empty()) return;
+
+    size_t largestIdx = 0;
+    stats.removed = 0;
+    for (size_t i = 1; i < components.size(); i++) {
+        stats.removed += components[i].size();
+        if (components[i].size() > components[largestIdx].size()) {
+            largestIdx = i;
+        }
+    }
+    stats.components = components.size();
+    stats.floaters = components.size() - 1;
+    stats.largest = components[largestIdx].size();
+
+    std::vector<Triangle> filteredTriangles;
+    for (size_t triIdx : components[largestIdx]) {
+        filteredTriangles.push_back(triangles[triIdx]);
+    }
+
+    triangles = std::move(filteredTriangles);
+}
+
+void MarchingCubesObject::floodFillComponent(
+    size_t startTriangle, 
+    std::vector<Triangle>& triangles,
+    std::unordered_map<uint64_t, std::vector<size_t>>& vertexToTriangles,
+    std::vector<bool>& visited, 
+    std::vector<size_t>& component) {
+    
+    std::stack<size_t> stack;
+    stack.push(startTriangle);
+    visited[startTriangle] = true;
+
+    while (!stack.empty()) {
+        size_t current = stack.top();
+        stack.pop();
+        component.push_back(current);
+
+        for (int v = 0; v < 3; v++) {
+            uint64_t key = cache.getVertexKey(triangles[current].vertices[v]);
+            auto it = vertexToTriangles.find(key);
+            if (it != vertexToTriangles.end()) {
+                for (size_t neighborIdx : it->second) {
+                    if (!visited[neighborIdx]) {
+                        visited[neighborIdx] = true;
+                        stack.push(neighborIdx);
+                    }
+                }
+            }
+        }
+    }
+}
+
+void MarchingCubesObject::generateSmoothNormals(std::vector<Triangle>& triangles) {
+    if (triangles.empty()) return;
+    
+    std::unordered_map<uint64_t, Vector3> normalAccumulator;
+    
+    for (size_t triIdx = 0; triIdx < triangles.size(); triIdx++) {
+        Triangle& tri = triangles[triIdx];
+        
+        Vector3 edge1 = tri.vertices[1] - tri.vertices[0];
+        Vector3 edge2 = tri.vertices[2] - tri.vertices[0];
+        Vector3 faceNormal = Vector3(
+            edge1.y * edge2.z - edge1.z * edge2.y,
+            edge1.z * edge2.x - edge1.x * edge2.z,
+            edge1.x * edge2.y - edge1.y * edge2.x
+        ).normalize();
+        
+        for (int vertIdx = 0; vertIdx < 3; vertIdx++) {
+            uint64_t key = cache.getVertexKey(tri.vertices[vertIdx]);
+            normalAccumulator[key] = normalAccumulator[key] + faceNormal;
+        }
+    }
+    
+    for (auto& pair : normalAccumulator) {
+        Vector3& normal = pair.second;
+        if (normal.length() > 0.001f) {
+            normal = normal.normalize();
+        } else {
+            normal = Vector3(0, 1, 0);
+        }
+    }
+    
+    for (size_t triIdx = 0; triIdx < triangles.size(); triIdx++) {
+        Triangle& tri = triangles[triIdx];
+        Vector3 smoothNormal(0, 0, 0);
+        
+        for (int vertIdx = 0; vertIdx < 3; vertIdx++) {
+            uint64_t key = cache.getVertexKey(tri.vertices[vertIdx]);
+            smoothNormal = smoothNormal + normalAccumulator[key];
+        }
+        
+        tri.normal = smoothNormal.normalize();
+    }
+}
+
+void MarchingCubesObject::saveOBJWithNormals(std::vector<Triangle>& triangles, const std::string& filename) {
+    FILE* file = fopen(filename.c_str(), "w");
+    
+    if (!file) {
+        std::cout << "ERROR: Could not open file: " << filename << std::endl;
+        return;
+    }
+    
+    fprintf(file, "# OBJ file with smooth normals\n");
+    fprintf(file, "# Generated by Marching Cubes Object\n");
+    fprintf(file, "# Triangles: %zu\n", triangles.size());
+    
+    std::unordered_map<uint64_t, int> vertexIndexMap;
+    std::vector<Vector3> uniqueVertices;
+    std::vector<Vector3> uniqueNormals;
+    
+    for (size_t t = 0; t < triangles.size(); t++) {
+        Triangle& tri = triangles[t];
+        for (int v = 0; v < 3; v++) {
+            uint64_t key = cache.getVertexKey(tri.vertices[v]);
+            if (vertexIndexMap.find(key) == vertexIndexMap.end()) {
+                vertexIndexMap[key] = uniqueVertices.size();
+                uniqueVertices.push_back(tri.vertices[v]);
+                uniqueNormals.push_back(tri.normal);
+            }
+        }
+    }
+    
+    for (size_t i = 0; i < uniqueVertices.size(); i++) {
+        const Vector3& v = uniqueVertices[i];
+        fprintf(file, "v %f %f %f\n", v.x, v.y, v.z);
+    }
+    
+    for (size_t i = 0; i < uniqueNormals.size(); i++) {
+        const Vector3& n = uniqueNormals[i];
+        fprintf(file, "vn %f %f %f\n", n.x, n.y, n.z);
+    }
+    
+    for (size_t t = 0; t < triangles.size(); t++) {
+        Triangle& tri = triangles[t];
+        int idx[3];
+        for (int v = 0; v < 3; v++) {
+            uint64_t key = cache.getVertexKey(tri.vertices[v]);
+            idx[v] = vertexIndexMap[key] + 1;
+        }
+        
+        fprintf(file, "f %d//%d %d//%d %d//%d\n", 
+                idx[0], idx[0], idx[1], idx[1], idx[2], idx[2]);
+    }
+    
+    fclose(file);
+    
+    std::cout << "Saved OBJ with smooth normals: " << uniqueVertices.size() 
+              << " vertices, " << triangles.size() << " faces to " << filename << std::endl;
+}
+
+void MarchingCubesObject::printStats() {
+    std::cout << "=== Object '" << name << "' Stats ===" << std::endl;
+    lod.printStats();
+    cache.printStats();
+    
+    if (stats.totalCubes > 0) {
+        std::cout << "  Cubes:     active " << (stats.totalCubes - stats.culledCubes)
+                  << " culled:" << stats.culledCubes 
+                  << "/" << stats.totalCubes
+                  << " (" << 100.0 * stats.culledCubes / stats.totalCubes << " %)" << std::endl;
+    }
+    if (stats.floaters > 0) {
+        std::cout << "  Floaters:  " << stats.floaters << " Triangles kept: " 
+                  << stats.largest << " removed: " << stats.removed << std::endl;
+    }        
+    std::cout << "  Triangles: " << stats.trianglesGenerated << std::endl;
+    std::cout << "  Tm Cubes:  " << stats.treetime / 1e3 << " ms" << std::endl;
+    std::cout << "  Tm Voxels: " << stats.proctime / 1e6 << " s" << std::endl;
+    std::cout << "  Tm Total:  " << stats.runtime / 1e6 << " s" << std::endl;
+}
+
+void MarchingCubesObject::resetStats() { 
+    stats = {}; 
+}
+
+void MarchingCubesObject::clearCache() {
+    cache.clear();
+}
+
+// MarchingCubesScene implementation
+MarchingCubesScene::~MarchingCubesScene() {
+    for (auto obj : objects) {
+        delete obj;
+    }
+    objects.clear();
+}
+
+void MarchingCubesScene::setViewpoint(Vector3 vp) { 
+    viewpoint = vp; 
+}
+
+Vector3 MarchingCubesScene::getViewpoint() const { 
+    return viewpoint; 
+}
+
+void MarchingCubesScene::addObject(Vector3 center, Vector3 size, std::string name) {
+    if (objectMap.find(name) == objectMap.end()) {
+        MarchingCubesObject* obj = new MarchingCubesObject(center, size, name);
+        objects.push_back(obj);
+        objectMap[name] = obj;
+    }
+}
+
+std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEach) {
+    std::vector<Triangle> allTriangles;
+    
+    for (auto obj : objects) {
+        auto objTriangles = obj->generateMesh(viewpoint);
+#ifdef CULL_FLOATERS
+        obj->keepLargestComponent(objTriangles);
+#endif
+#ifdef PRINT_STATS
+        obj->printStats();
+#endif            
+        allTriangles.insert(allTriangles.end(), objTriangles.begin(), objTriangles.end());
+        
+        if (clearCachesAfterEach) {
+            obj->clearCache();
+        }
+    }
+    
+    return allTriangles;
+}
+
+void MarchingCubesScene::saveScene(const std::string& filename, bool includeMarkers) {
+    auto allTriangles = generateScene(true);
+    
+    FILE* file = fopen(filename.c_str(), "w");
+    if (!file) {
+        std::cout << "ERROR: Could not open file: " << filename << std::endl;
+        return;
+    }
+    
+    fprintf(file, "# Multi-object scene generated by Marching Cubes\n");
+    fprintf(file, "# Total triangles: %zu\n", allTriangles.size());
+    fprintf(file, "# Viewpoint: %f %f %f\n", viewpoint.x, viewpoint.y, viewpoint.z);
+    
+    fprintf(file, "# Mesh vertices\n");
+    for (size_t t = 0; t < allTriangles.size(); t++) {
+        Triangle& tri = allTriangles[t];
+        for (int v = 0; v < 3; v++) {
+            fprintf(file, "v %f %f %f\n", tri.vertices[v].x, tri.vertices[v].y, tri.vertices[v].z);
+        }
+    }
+    
+    int meshVertexCount = allTriangles.size() * 3;
+    
+    if (includeMarkers) {
+        fprintf(file, "# Viewpoint marker vertices\n");
+        Vector3 vp = viewpoint;
+        float size = 0.2f;
+        
+        fprintf(file, "v %f %f %f\n", vp.x - size, vp.y - size, vp.z - size);
+        fprintf(file, "v %f %f %f\n", vp.x + size, vp.y - size, vp.z - size);
+        fprintf(file, "v %f %f %f\n", vp.x + size, vp.y + size, vp.z - size);
+        fprintf(file, "v %f %f %f\n", vp.x - size, vp.y + size, vp.z - size);
+        fprintf(file, "v %f %f %f\n", vp.x - size, vp.y - size, vp.z + size);
+        fprintf(file, "v %f %f %f\n", vp.x + size, vp.y - size, vp.z + size);
+        fprintf(file, "v %f %f %f\n", vp.x + size, vp.y + size, vp.z + size);
+        fprintf(file, "v %f %f %f\n", vp.x - size, vp.y + size, vp.z + size);
+    }
+    
+    if (MarchingCubes::useSmoothedNormals) {
+        fprintf(file, "# Normals\n");
+        for (size_t t = 0; t < allTriangles.size(); t++) {
+            Triangle& tri = allTriangles[t];
+            for (int v = 0; v < 3; v++) {
+                fprintf(file, "vn %f %f %f\n", tri.normal.x, tri.normal.y, tri.normal.z);
+            }
+        }
+    }
+    
+    fprintf(file, "# Main mesh faces (%zu triangles)\n", allTriangles.size());
+    for (size_t t = 0; t < allTriangles.size(); t++) {
+        int base = t * 3 + 1;
+        
+        if (MarchingCubes::useSmoothedNormals) {
+            fprintf(file, "f %d//%d %d//%d %d//%d\n", base, base, base+1, base+1, base+2, base+2);
+        } else {
+            fprintf(file, "f %d %d %d\n", base, base+1, base+2);
+        }
+    }
+    
+    if (includeMarkers) {
+        fprintf(file, "# Viewpoint marker faces\n");
+        int base = meshVertexCount + 1;
+        
+        fprintf(file, "f %d %d %d\n", base+0, base+1, base+2);
+        fprintf(file, "f %d %d %d\n", base+0, base+2, base+3);
+        fprintf(file, "f %d %d %d\n", base+4, base+6, base+5);
+        fprintf(file, "f %d %d %d\n", base+4, base+7, base+6);
+        fprintf(file, "f %d %d %d\n", base+0, base+4, base+5);
+        fprintf(file, "f %d %d %d\n", base+0, base+5, base+1);
+        fprintf(file, "f %d %d %d\n", base+2, base+6, base+7);
+        fprintf(file, "f %d %d %d\n", base+2, base+7, base+3);
+        fprintf(file, "f %d %d %d\n", base+0, base+3, base+7);
+        fprintf(file, "f %d %d %d\n", base+0, base+7, base+4);
+        fprintf(file, "f %d %d %d\n", base+1, base+5, base+6);
+        fprintf(file, "f %d %d %d\n", base+1, base+6, base+2);
+    }
+    
+    fclose(file);
+    
+    std::cout << "Saved scene with " << objects.size() << " Objects " << allTriangles.size() << " triangles";
+    if (includeMarkers) {
+        std::cout << " with marker";
+    }
+    if (MarchingCubes::useSmoothedNormals) {
+        std::cout << " with smooth normals";
+    }
+    std::cout << " to " << filename << std::endl;
+}
+
+MarchingCubesScene::ScenePerformanceStats MarchingCubesScene::getPerformanceStats() {
+    ScenePerformanceStats sceneStats;
+    
+    for (auto obj : objects) {
+        sceneStats.totalBuildTime += obj->stats.runtime / 1e6;
+        sceneStats.totalMemoryMB += obj->stats.totalMemory;
+        sceneStats.totalTriangles += obj->stats.trianglesGenerated;
+    }
+    sceneStats.totalObjects = objects.size();
+    
+    return sceneStats;
+}
+
+void MarchingCubesScene::removeObject(const std::string &name) {
+    auto it = objectMap.find(name);
+    if (it != objectMap.end()) {
+        objects.erase(
+            std::remove(objects.begin(), objects.end(), it->second),
+            objects.end());
+        delete it->second;
+        objectMap.erase(it);
+    }
+}
+
+bool MarchingCubesScene::hasObject(const std::string &name) const {
+    return objectMap.find(name) != objectMap.end();
+}
+
+std::vector<std::string> MarchingCubesScene::getObjectNames() const {
+    std::vector<std::string> names;
+    for (const auto& pair : objectMap) {
+        names.push_back(pair.first);
+    }
+    return names;
+}
