@@ -209,7 +209,7 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     m_canvas->UseMarchingCubes(true);
     //m_canvas->GenerateMarchingCubesMesh();
     m_canvas->SetSceneType(MarchingCubes::CUSTOM_SCENE);
-    m_canvas->RebuildScene();
+    //m_canvas->RebuildScene();
 }
 
 void MainFrame::UpdatePerformanceStats(double timeSeconds, size_t memoryMB, size_t triangles) {
@@ -751,7 +751,6 @@ void GLCanvas::SetResolution(int resolution)
 
 void GLCanvas::GenerateMarchingCubesMesh()
 {
-    //CreateMarchingCubesMesh();
     MakeDisplayList(); // Rebuild display list
     Refresh();
 }
@@ -953,6 +952,7 @@ Vector3 GLCanvas::getOpenGLCameraPosition() {
 }
 
 void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) {
+	std::cout<<"updatePerformanceDisplay "<<std::endl;
     double buildTimeSeconds = buildTimeMs / 1000.0;
     size_t memoryMB = 0;
     
