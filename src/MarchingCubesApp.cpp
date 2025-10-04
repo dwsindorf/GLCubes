@@ -208,7 +208,7 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     // Initialize with MarchingCubes mesh
     m_canvas->UseMarchingCubes(true);
     //m_canvas->GenerateMarchingCubesMesh();
-    m_canvas->SetSceneType(MarchingCubes::CUSTOM_SCENE);
+    m_canvas->SetSceneType(MarchingCubes::TERRAIN_GRID);
     //m_canvas->RebuildScene();
 }
 
@@ -304,7 +304,7 @@ void MainFrame::OnSceneType(wxCommandEvent& event)
         default:
         case 0: type = MarchingCubes::SINGLE_OBJECT; break;
         case 1: type = MarchingCubes::MULTIPLE_OBJECTS; break;
-        case 2: type = MarchingCubes::CUSTOM_SCENE; break;
+        case 2: type = MarchingCubes::TERRAIN_GRID; break;
     }
     m_canvas->SetSceneType(type);
     m_canvas->MakeDisplayList();
@@ -715,7 +715,7 @@ void GLCanvas::SetResolution(int resolution)
     m_baseResolution = (float)resolution;
     MarchingCubes::baseResolution = m_baseResolution;
     
-    if (m_type == MarchingCubes::CUSTOM_SCENE
+    if (m_type == MarchingCubes::TERRAIN_GRID
             && MarchingCubes::field_type == MarchingCubes::TERRAIN) {
         LODCalculator::s_terrainDetailScale = 0.5f + (resolution - 2) / 30.0f * 1.5f;
         std::cout << "Terrain detail scale: "
@@ -792,7 +792,7 @@ void GLCanvas::RebuildScene()
 {
     auto startTime = std::chrono::high_resolution_clock::now();
     // Set camera mode FIRST based on scene type
-	if (m_type == MarchingCubes::CUSTOM_SCENE && MarchingCubes::field_type == MarchingCubes::TERRAIN) {
+	if (m_type == MarchingCubes::TERRAIN_GRID && MarchingCubes::field_type == MarchingCubes::TERRAIN) {
 		std::cout<<"MODE=FPS"<<std::endl;
 		m_cameraMode = FPS;
 	} else {
@@ -809,7 +809,7 @@ void GLCanvas::RebuildScene()
         	std::cout<<"Multiple Objects"<<std::endl;
             CreateMultiObjectScene();
             break;
-        case MarchingCubes::CUSTOM_SCENE:
+        case MarchingCubes::TERRAIN_GRID:
         	if(MarchingCubes::field_type==MarchingCubes::TERRAIN)
             	CreateCustomScene();
         	else
@@ -952,7 +952,6 @@ Vector3 GLCanvas::getOpenGLCameraPosition() {
 }
 
 void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) {
-	std::cout<<"updatePerformanceDisplay "<<std::endl;
     double buildTimeSeconds = buildTimeMs / 1000.0;
     size_t memoryMB = 0;
     
@@ -1065,7 +1064,7 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
         m_dragging = false;
         ReleaseMouse();
         
-        if (m_type == MarchingCubes::CUSTOM_SCENE && m_cameraMode == FPS) {
+        if (m_type == MarchingCubes::TERRAIN_GRID && m_cameraMode == FPS) {
             auto totalStart = std::chrono::high_resolution_clock::now();
             
             LODCalculator::resetStats();

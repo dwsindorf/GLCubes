@@ -70,7 +70,7 @@ public:
     enum SceneType {
         SINGLE_OBJECT,
         MULTIPLE_OBJECTS,
-        CUSTOM_SCENE
+        TERRAIN_GRID
     };
 
     static FieldType field_type;

@@ -119,7 +119,11 @@ float noisySphere(float x, float y, float z) {
     return baseSphere + noiseValue;
 }
 
+//#define TEST
 float terrain3D(float x, float y, float z) {
+#ifdef TEST
+	return (1.0f - y) * 0.5f;
+#else
     static PerlinNoise noise1(12345);
     static PerlinNoise noise2(67890);
     
@@ -133,6 +137,7 @@ float terrain3D(float x, float y, float z) {
     density += (1.0f - y) * 0.5f;
     
     return density;
+#endif
 }
 
 // Static variable definitions
@@ -140,7 +145,7 @@ SurfaceFunction MarchingCubes::field = &noisySphere;
 FastVertexCache MarchingCubes::cache;
 FastVertexCache* MarchingCubes::activeCachePtr = &MarchingCubes::cache;
 MarchingCubes::FieldType MarchingCubes::field_type = MarchingCubes::TERRAIN;
-MarchingCubes::SceneType MarchingCubes::scene_type = MarchingCubes::CUSTOM_SCENE;
+MarchingCubes::SceneType MarchingCubes::scene_type = MarchingCubes::TERRAIN_GRID;
 Vector3 MarchingCubes::currentObjectCenter;
 bool MarchingCubes::useSmoothedNormals = false;
 float MarchingCubes::baseResolution = 8.0f;
@@ -336,7 +341,7 @@ LODParameters LODCalculator::calculateLOD(const Vector3& objectCenter, const Vec
     
     LODParameters lod;
     
-    if (MarchingCubes::scene_type == MarchingCubes::CUSTOM_SCENE) {
+    if (MarchingCubes::scene_type == MarchingCubes::TERRAIN_GRID) {
         lod.cubeSize = objectSize.x;
         
         float distanceRatio = s_nearDist / distance;
@@ -348,8 +353,7 @@ LODParameters LODCalculator::calculateLOD(const Vector3& objectCenter, const Vec
                 lod.resolution = r;
                 break;
             }
-        }
-        
+        }        
         recordLOD(lod.resolution);
         lod.effectiveDetail = lod.cubeSize / lod.resolution;
     } else {
@@ -455,13 +459,12 @@ std::vector<Triangle> MarchingCubesObject::generateMeshWithSpatialCulling(
     auto start = std::chrono::high_resolution_clock::now();
     
     std::vector<Cube> candidateCubes = subdivideVolume(boundsMin, boundsMax, cubeSize);
-    
+
 #ifdef CULL_CUBES
     std::vector<Cube> activeCubes = cullEmptyCubes(candidateCubes, isolevel);
 #else
     std::vector<Cube> activeCubes = candidateCubes;
 #endif
-    
     auto end = std::chrono::high_resolution_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
     stats.treetime = duration.count();
