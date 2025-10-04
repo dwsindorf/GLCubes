@@ -1,6 +1,7 @@
 #ifndef _MARCHINGCUBES_APP_H_
 #define _MARCHINGCUBES_APP_H_
 
+#include <unordered_map>
 #include "wx/defs.h"
 #include "wx/app.h"
 #include "wx/menu.h"
@@ -61,7 +62,7 @@ class MainFrame : public wxFrame
     wxTextCtrl *m_buildTime;
     wxTextCtrl *m_memoryUsage;
     wxTextCtrl *m_triangleCount;
-    wxStaticText *m_isoValueText;  // Add this
+    wxStaticText *m_isoValueText;
     GLCanvas *m_canvas;
 
 public:
@@ -126,6 +127,70 @@ struct GLTriangle
     }
 };
 
+/* VBO Management Class */
+class MeshVBO {
+private:
+    GLuint vbo;
+    GLuint ibo;
+    size_t vertexCount;
+    size_t indexCount;
+    bool useIndexing;
+    
+public:
+    MeshVBO() : vbo(0), ibo(0), vertexCount(0), indexCount(0), useIndexing(false) {}
+    
+    ~MeshVBO() {
+        cleanup();
+    }
+    
+    void cleanup();
+    void upload(const std::vector<GLVertex>& vertices);
+    void uploadIndexed(const std::vector<GLVertex>& vertices,
+                      const std::vector<unsigned int>& indices);
+    void render();
+    
+    size_t getVertexCount() const { return vertexCount; }
+    size_t getIndexCount() const { return indexCount; }
+    bool isIndexed() const { return useIndexing; }
+};
+
+/* Vertex Indexing Helper */
+class VertexIndexBuilder {
+private:
+    std::vector<GLVertex> vertices;
+    std::vector<unsigned int> indices;
+    std::unordered_map<uint64_t, unsigned int> vertexMap;
+    
+    uint64_t hashVertex(const GLVertex& v) {
+        int ix = (int)(v.x * 10000.0f);
+        int iy = (int)(v.y * 10000.0f);
+        int iz = (int)(v.z * 10000.0f);
+        return ((uint64_t)(ix & 0x1FFFFF) << 42) |
+               ((uint64_t)(iy & 0x1FFFFF) << 21) |
+               ((uint64_t)(iz & 0x1FFFFF));
+    }
+    
+public:
+    void addTriangle(const GLTriangle& tri);
+    void normalizeNormals();
+    
+    const std::vector<GLVertex>& getVertices() const { return vertices; }
+    const std::vector<unsigned int>& getIndices() const { return indices; }
+    
+    void clear() {
+        vertices.clear();
+        indices.clear();
+        vertexMap.clear();
+    }
+    
+    size_t getVertexCount() const { return vertices.size(); }
+    size_t getTriangleCount() const { return indices.size() / 3; }
+    size_t getMemoryUsage() const {
+        return vertices.size() * sizeof(GLVertex) + 
+               indices.size() * sizeof(unsigned int);
+    }
+};
+
 /* OpenGL Canvas Class with MarchingCubes integration */
 class GLCanvas : public wxGLCanvas
 {
@@ -169,8 +234,8 @@ class GLCanvas : public wxGLCanvas
     // Mesh data - both simple test objects and MarchingCubes
     std::vector<GLTriangle> m_testMesh;
     std::vector<GLTriangle> m_marchingCubesMesh;
-    GLuint m_displayList;
     bool m_useMarchingCubes;
+    MeshVBO m_meshVBO;
     float m_baseResolution;  // UI-controlled base resolution
     
     // MarchingCubes parameters

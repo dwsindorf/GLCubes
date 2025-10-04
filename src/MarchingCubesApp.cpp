@@ -20,9 +20,204 @@
 
 using namespace std;
 
+#ifdef _WIN32
+#include <windows.h>
+#include <GL/gl.h>
+#include <GL/glext.h>  // This defines PFNGLGENBUFFERSPROC etc.
+
+// VBO function pointers
+PFNGLGENBUFFERSPROC glGenBuffers = NULL;
+PFNGLDELETEBUFFERSPROC glDeleteBuffers = NULL;
+PFNGLBINDBUFFERPROC glBindBuffer = NULL;
+PFNGLBUFFERDATAPROC glBufferData = NULL;
+
+void initVBOExtensions() {
+    std::cout << "=== Loading VBO extensions ===" << std::endl;
+    
+    // Check if we have a valid OpenGL context
+    const GLubyte* version = glGetString(GL_VERSION);
+    const GLubyte* vendor = glGetString(GL_VENDOR);
+    std::cout << "OpenGL Version: " << version << std::endl;
+    std::cout << "OpenGL Vendor: " << vendor << std::endl;
+    
+    glGenBuffers = (PFNGLGENBUFFERSPROC)wglGetProcAddress("glGenBuffers");
+    //std::cout << "glGenBuffers address: " << (void*)glGenBuffers << std::endl;
+    
+    glDeleteBuffers = (PFNGLDELETEBUFFERSPROC)wglGetProcAddress("glDeleteBuffers");
+    //std::cout << "glDeleteBuffers address: " << (void*)glDeleteBuffers << std::endl;
+    
+    glBindBuffer = (PFNGLBINDBUFFERPROC)wglGetProcAddress("glBindBuffer");
+    //std::cout << "glBindBuffer address: " << (void*)glBindBuffer << std::endl;
+    
+    glBufferData = (PFNGLBUFFERDATAPROC)wglGetProcAddress("glBufferData");
+    //std::cout << "glBufferData address: " << (void*)glBufferData << std::endl;
+    
+    // Try ARB versions if standard versions fail
+    if (!glGenBuffers) {
+        std::cout << "Trying ARB versions..." << std::endl;
+        glGenBuffers = (PFNGLGENBUFFERSPROC)wglGetProcAddress("glGenBuffersARB");
+        glDeleteBuffers = (PFNGLDELETEBUFFERSPROC)wglGetProcAddress("glDeleteBuffersARB");
+        glBindBuffer = (PFNGLBINDBUFFERPROC)wglGetProcAddress("glBindBufferARB");
+        glBufferData = (PFNGLBUFFERDATAPROC)wglGetProcAddress("glBufferDataARB");
+        
+        std::cout << "glGenBuffersARB address: " << (void*)glGenBuffers << std::endl;
+    }
+    
+    if (!glGenBuffers || !glDeleteBuffers || !glBindBuffer || !glBufferData) {
+        std::cerr << "ERROR: Failed to load VBO extensions!" << std::endl;
+        std::cerr << "Your OpenGL version may not support VBOs" << std::endl;
+    } else {
+        std::cout << "VBO extensions loaded successfully!" << std::endl;
+    }
+    std::cout << "=== Done loading extensions ===" << std::endl;
+}
+#endif
+
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
+
+//************************************************************
+// MeshVBO Implementation
+//************************************************************
+
+void MeshVBO::cleanup() {
+    if (vbo > 0) {
+        glDeleteBuffers(1, &vbo);
+        vbo = 0;
+    }
+    if (ibo > 0) {
+        glDeleteBuffers(1, &ibo);
+        ibo = 0;
+    }
+    vertexCount = 0;
+    indexCount = 0;
+}
+
+void MeshVBO::upload(const std::vector<GLVertex>& vertices) {
+    cleanup();
+    
+    if (vertices.empty()) return;
+    
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, 
+                vertices.size() * sizeof(GLVertex),
+                vertices.data(), 
+                GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    
+    vertexCount = vertices.size();
+    useIndexing = false;
+}
+
+void MeshVBO::uploadIndexed(const std::vector<GLVertex>& vertices,
+                           const std::vector<unsigned int>& indices) {
+    cleanup();
+    
+    if (vertices.empty() || indices.empty()) return;
+ 
+//#ifdef _WIN32
+//    // Safety check - if VBO functions aren't loaded, abort
+//    if (!glGenBuffers || !glBindBuffer || !glBufferData) {
+//        std::cerr << "ERROR: VBO functions not loaded! Cannot upload mesh." << std::endl;
+//        return;
+//    }
+//#endif
+    // Upload vertices
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, 
+                vertices.size() * sizeof(GLVertex),
+                vertices.data(), 
+                GL_STATIC_DRAW);
+    
+    // Upload indices
+    glGenBuffers(1, &ibo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                indices.size() * sizeof(unsigned int),
+                indices.data(),
+                GL_STATIC_DRAW);
+    
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    
+    vertexCount = vertices.size();
+    indexCount = indices.size();
+    useIndexing = true;
+}
+
+void MeshVBO::render() {
+    if (vbo == 0) return;
+
+    // Safety check - if functions aren't loaded, don't crash
+    if (!glBindBuffer || !glEnableClientState || !glVertexPointer) {
+        std::cerr << "ERROR: VBO functions not available, skipping render" << std::endl;
+        return;
+    }
+
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    
+    // Enable vertex arrays
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_NORMAL_ARRAY);
+    
+    // Set pointers
+    glVertexPointer(3, GL_FLOAT, sizeof(GLVertex), (void*)0);
+    glNormalPointer(GL_FLOAT, sizeof(GLVertex), (void*)(3 * sizeof(float)));
+    
+    if (useIndexing && ibo > 0) {
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ibo);
+        glDrawElements(GL_TRIANGLES, indexCount, GL_UNSIGNED_INT, 0);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    } else {
+        glDrawArrays(GL_TRIANGLES, 0, vertexCount);
+    }
+    
+    // Disable vertex arrays
+    glDisableClientState(GL_VERTEX_ARRAY);
+    glDisableClientState(GL_NORMAL_ARRAY);
+    
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+//************************************************************
+// VertexIndexBuilder Implementation
+//************************************************************
+
+void VertexIndexBuilder::addTriangle(const GLTriangle& tri) {
+    for (int i = 0; i < 3; i++) {
+        uint64_t hash = hashVertex(tri.v[i]);
+        auto it = vertexMap.find(hash);
+        
+        if (it != vertexMap.end()) {
+            // Vertex exists, accumulate normal for smooth shading
+            unsigned int idx = it->second;
+            vertices[idx].nx += tri.v[i].nx;
+            vertices[idx].ny += tri.v[i].ny;
+            vertices[idx].nz += tri.v[i].nz;
+            indices.push_back(idx);
+        } else {
+            // New vertex
+            unsigned int idx = vertices.size();
+            vertices.push_back(tri.v[i]);
+            vertexMap[hash] = idx;
+            indices.push_back(idx);
+        }
+    }
+}
+
+void VertexIndexBuilder::normalizeNormals() {
+    for (auto& v : vertices) {
+        float len = sqrt(v.nx*v.nx + v.ny*v.ny + v.nz*v.nz);
+        if (len > 0.001f) {
+            v.nx /= len;
+            v.ny /= len;
+            v.nz /= len;
+        }
+    }
+}
 
 //************************************************************
 // MarchingCubesApp Implementation
@@ -113,9 +308,6 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     perfRowSizer->Add(m_memoryUsage, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     perfRowSizer->Add(triLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     perfRowSizer->Add(m_triangleCount, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
-
-    // Add to main layout
-   // mainControlSizer->Add(perfRowSizer, 0, wxEXPAND | wxALL, 5);
     
     m_start = new wxButton(this, ID_START, _T("Start"), 
         wxDefaultPosition, wxSize(60, 25));
@@ -133,14 +325,13 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     // Second row - MarchingCubes controls
     wxBoxSizer *mcRowSizer = new wxBoxSizer(wxHORIZONTAL);
     
-    // Scene type selection - ADD THIS FIRST
+    // Scene type selection
     wxStaticText *sceneLabel = new wxStaticText(this, -1, _T("Scene:"));
-    m_sceneType = new wxChoice(this, ID_SCENE_TYPE);  // Make this a member variable
+    m_sceneType = new wxChoice(this, ID_SCENE_TYPE);
     m_sceneType->Append(_T("Single"));
     m_sceneType->Append(_T("Multiple"));
     m_sceneType->Append(_T("Grid"));
-    m_sceneType->SetSelection(2); // Default to multiple objects
-
+    m_sceneType->SetSelection(2);
     
     // Field type selection
     wxStaticText *fieldLabel = new wxStaticText(this, -1, _T("Field:"));
@@ -156,21 +347,19 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     m_isoValue = new wxSlider(this, ID_ISO_VALUE, 0, -100, 100, 
         wxDefaultPosition, wxSize(100, 25));
 
-    // Add text display for ISO value
     m_isoValueText = new wxStaticText(this, -1, _T("0.00"), 
         wxDefaultPosition, wxSize(40, 25), wxALIGN_RIGHT);
-    // ISO value slider
         
     // Resolution control
-    
     wxStaticText *resLabel = new wxStaticText(this, -1, _T("Detail:"));
-    m_resolution = new wxChoice(this, ID_RESOLUTION);  // Changed from wxSpinCtrl
-    m_resolution->Append(_T("Very Low"));  // maps to 2
-    m_resolution->Append(_T("Low"));       // maps to 4
-    m_resolution->Append(_T("Medium"));    // maps to 8
-    m_resolution->Append(_T("High"));      // maps to 16
-    m_resolution->Append(_T("Very High")); // maps to 32
-    m_resolution->SetSelection(1);         // Default to Medium (8)    
+    m_resolution = new wxChoice(this, ID_RESOLUTION);
+    m_resolution->Append(_T("Very Low"));
+    m_resolution->Append(_T("Low"));
+    m_resolution->Append(_T("Medium"));
+    m_resolution->Append(_T("High"));
+    m_resolution->Append(_T("Very High"));
+    m_resolution->SetSelection(1);
+    
     // Generate and save buttons
     m_generateMesh = new wxButton(this, ID_GENERATE_MESH, _T("Generate"), 
         wxDefaultPosition, wxSize(80, 25));
@@ -184,7 +373,7 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     mcRowSizer->Add(m_fieldType, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->Add(isoLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->Add(m_isoValue, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
-    mcRowSizer->Add(m_isoValueText, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);  // Add this
+    mcRowSizer->Add(m_isoValueText, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->Add(resLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->Add(m_resolution, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->AddStretchSpacer();
@@ -207,16 +396,24 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     
     // Initialize with MarchingCubes mesh
     m_canvas->UseMarchingCubes(true);
-    //m_canvas->GenerateMarchingCubesMesh();
-    m_canvas->SetSceneType(MarchingCubes::TERRAIN_GRID);
-    //m_canvas->RebuildScene();
+    
+    m_canvas->m_type=MarchingCubes::TERRAIN_GRID;
+    MarchingCubes::scene_type=MarchingCubes::TERRAIN_GRID;
+    m_running = false;
+    //m_canvas->SetSceneType(MarchingCubes::TERRAIN_GRID);
 }
+
+// END OF PART 1
+
+// MarchingCubesApp.cpp - PART 2 of 4
+// Lines 401-800: MainFrame event handlers and GLCanvas methods
 
 void MainFrame::UpdatePerformanceStats(double timeSeconds, size_t memoryMB, size_t triangles) {
     m_buildTime->SetValue(wxString::Format(_T("%.1f s"), timeSeconds));
     m_memoryUsage->SetValue(wxString::Format(_T("%.1f MB"), memoryMB/1.0e6));
     m_triangleCount->SetValue(wxString::Format(_T("%.1f k"), triangles/1.0e3));
 }
+
 void MainFrame::OnExit(wxCommandEvent& WXUNUSED(event))
 {
     Close(true);
@@ -296,6 +493,7 @@ void MainFrame::OnFieldType(wxCommandEvent& event)
     m_canvas->RebuildScene();
     m_canvas->Refresh();
 }
+
 void MainFrame::OnSceneType(wxCommandEvent& event)
 {
 	MarchingCubes::SceneType type;
@@ -308,13 +506,12 @@ void MainFrame::OnSceneType(wxCommandEvent& event)
     }
     m_canvas->SetSceneType(type);
     m_canvas->MakeDisplayList();
-    m_canvas->SetFocus();  // ADD THIS - return focus to canvas
+    m_canvas->SetFocus();
     m_canvas->Refresh();
 }
 
-void MainFrame::OnResolution(wxCommandEvent& event)  // Changed from wxSpinEvent
+void MainFrame::OnResolution(wxCommandEvent& event)
 {
-    // Map selection index to resolution values
     int resolutionValues[] = {2, 4, 8, 16, 32};
     int selection = event.GetSelection();
     
@@ -356,20 +553,20 @@ void MainFrame::OnTimer(wxTimerEvent& event)
     
     m_canvas->Refresh();
 }
+
 void MainFrame::OnIsoValueChange(wxScrollEvent& event)
 {
-    // Just update the display, don't rebuild scene
     float isoValue = (float)m_isoValue->GetValue() / 100.0f;
     m_isoValueText->SetLabel(wxString::Format(_T("%.2f"), isoValue));
 }
 
 void MainFrame::OnIsoValueRelease(wxScrollEvent& event)
 {
-    // Update display and rebuild scene when slider is released
     float isoValue = (float)m_isoValue->GetValue() / 100.0f;
     m_isoValueText->SetLabel(wxString::Format(_T("%.2f"), isoValue));
     m_canvas->SetIsoValue(isoValue);
 }
+
 //************************************************************
 // GLCanvas Implementation
 //************************************************************
@@ -396,9 +593,8 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     : wxGLCanvas(parent, id, pos, size, style | wxFULL_REPAINT_ON_RESIZE | wxWANTS_CHARS, name, attributeList)
 {
     // Initialize view parameters
-
-	m_viewRotX = 20.0;  // Changed from 40.0 - less downward tilt
-	m_viewRotY = 30.0;  // Add some horizontal rotation for better 3D view
+	m_viewRotX = 20.0;
+	m_viewRotY = 30.0;
 	m_viewRotZ = 0.0;
 	m_zoom = 1.0;
 	    
@@ -411,7 +607,7 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     m_lighting = true;
     m_smoothNormals = false;
     
-    // Initialize performance tracking
+    // Performance tracking
     m_frameCount = 0;
     m_frameRate = 0.0;
     m_elapsedTime = 0.0;
@@ -420,14 +616,13 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     m_context = new wxGLContext(this);
     
     // Initialize mesh objects
-    m_displayList = 0;
     m_useMarchingCubes = true;
-    m_baseResolution = 4.0f;  // Default value
+    m_baseResolution = 4.0f;
     
     // Initialize MarchingCubes parameters
     m_fieldType = MarchingCubes::TERRAIN;
     m_isoValue = 0.0f;
-    m_resolution = 8; // integer choice value
+    m_resolution = 8;
     m_objectCenter = Vector3(0, 0, 0);
     m_objectSize = Vector3(4, 4, 4);
     
@@ -437,9 +632,9 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     
     // Initialize running state
     m_running = false;
-    m_timerInterval = 16; // ~60 FPS
+    m_timerInterval = 16;
     
-
+    
 }
 
 GLCanvas::~GLCanvas()
@@ -447,8 +642,7 @@ GLCanvas::~GLCanvas()
     if (m_context)
     {
         SetCurrent(*m_context);
-        if (m_displayList > 0)
-            glDeleteLists(m_displayList, 1);
+        // VBO cleanup is automatic in MeshVBO destructor
         delete m_context;
     }
 }
@@ -456,36 +650,31 @@ GLCanvas::~GLCanvas()
 void GLCanvas::InitGL()
 {
     SetCurrent(*m_context);
-    
-    // Set clear color
     glClearColor(0.4f, 0.5f, 0.7f, 1.0f);
-    
-    // Enable depth testing
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
-    
-    // Enable back face culling
-    //glDisable(GL_CULL_FACE);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
     
-    // Setup lighting
     SetupLighting();
-    
-    // Create initial objects
     CreateCube();
-    MakeDisplayList();
     
-    // Print OpenGL version
+#ifdef _WIN32
+    // Load VBO extensions AFTER OpenGL is fully initialized
+    initVBOExtensions();
+#endif
+   // MakeDisplayList();
+    
     const GLubyte *version = glGetString(GL_VERSION);
     cout << "OpenGL Version: " << version << endl;
+    
+    RebuildScene();
     
     m_stopwatch.Start();
 }
 
 void GLCanvas::SetupLighting()
 {
-    // Light position
     GLfloat lightPos[] = {5.0f, 5.0f, 10.0f, 1.0f};
     GLfloat lightAmb[] = {0.2f, 0.2f, 0.2f, 1.0f};
     GLfloat lightDif[] = {0.8f, 0.8f, 0.8f, 1.0f};
@@ -496,7 +685,6 @@ void GLCanvas::SetupLighting()
     glLightfv(GL_LIGHT0, GL_DIFFUSE, lightDif);
     glLightfv(GL_LIGHT0, GL_SPECULAR, lightSpec);
     
-    // Material properties
     GLfloat matAmb[] = {0.3f, 0.3f, 0.3f, 1.0f};
     GLfloat matDif[] = {0.7f, 0.7f, 0.7f, 1.0f};
     GLfloat matSpec[] = {0.5f, 0.5f, 0.5f, 1.0f};
@@ -526,42 +714,54 @@ void GLCanvas::SetupViewport(int width, int height)
     GLfloat aspect = (GLfloat)height / (GLfloat)width;
     
     if (m_cameraMode == FPS) {
-        // FPS mode - standard perspective
         gluPerspective(60.0, 1.0/aspect, 0.1, 200.0);
     } else {
-        // Orbital mode - frustum
         glFrustum(-1.0 * m_zoom, 1.0 * m_zoom, -aspect * m_zoom, aspect * m_zoom, 1.0, 100.0);
     }
     
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
-    
-    // Don't apply any transformations here - let OnPaint handle it
 }
 
 void GLCanvas::MakeDisplayList() {
-    if (m_displayList > 0)
-        glDeleteLists(m_displayList, 1);
-
-    m_displayList = glGenLists(1);
-    glNewList(m_displayList, GL_COMPILE);
-
-    glBegin(GL_TRIANGLES);
-
     if (m_useMarchingCubes) {
-        for (size_t i = 0; i < m_marchingCubesMesh.size(); i++) {
-            const GLTriangle &tri = m_marchingCubesMesh[i];
-            for (int j = 0; j < 3; j++) {
-                glNormal3f(tri.v[j].nx, tri.v[j].ny, tri.v[j].nz);
-                glVertex3f(tri.v[j].x, tri.v[j].y, tri.v[j].z);
-            }
+        // Build indexed vertex buffer for better performance
+        VertexIndexBuilder builder;
+        
+        for (const GLTriangle& tri : m_marchingCubesMesh) {
+            builder.addTriangle(tri);
         }
+        
+        if (m_smoothNormals) {
+            builder.normalizeNormals();
+        }
+        
+        // Upload to VBO with indexing
+        m_meshVBO.uploadIndexed(builder.getVertices(), builder.getIndices());
+        
+        std::cout << "VBO created: " << builder.getVertexCount() << " vertices, " 
+                  << builder.getTriangleCount() << " triangles (indexed)" << std::endl;
+        
+        // Show compression ratio
+        size_t originalVerts = m_marchingCubesMesh.size() * 3;
+        if (builder.getVertexCount() > 0) {
+            float compression = (float)originalVerts / builder.getVertexCount();
+            std::cout << "Vertex reuse: " << compression << "x reduction ("
+                      << originalVerts << " -> " << builder.getVertexCount() << ")" << std::endl;
+        }
+    } else {
+        // For test mesh, just upload directly without indexing
+        std::vector<GLVertex> vertices;
+        vertices.reserve(m_testMesh.size() * 3);
+        
+        for (const GLTriangle& tri : m_testMesh) {
+            vertices.push_back(tri.v[0]);
+            vertices.push_back(tri.v[1]);
+            vertices.push_back(tri.v[2]);
+        }
+        
+        m_meshVBO.upload(vertices);
     }
-
-    glEnd();
-    glEndList();
-    
-    std::cout << "Display list created with " << m_marchingCubesMesh.size() << " triangles" << std::endl; 
 }
 
 void GLCanvas::CreateCube()
@@ -570,14 +770,14 @@ void GLCanvas::CreateCube()
     
     float size = 2.0f;
     GLVertex vertices[8] = {
-        GLVertex(-size, -size, -size, 0, 0, 0),  // 0
-        GLVertex( size, -size, -size, 0, 0, 0),  // 1
-        GLVertex( size,  size, -size, 0, 0, 0),  // 2
-        GLVertex(-size,  size, -size, 0, 0, 0),  // 3
-        GLVertex(-size, -size,  size, 0, 0, 0),  // 4
-        GLVertex( size, -size,  size, 0, 0, 0),  // 5
-        GLVertex( size,  size,  size, 0, 0, 0),  // 6
-        GLVertex(-size,  size,  size, 0, 0, 0)   // 7
+        GLVertex(-size, -size, -size, 0, 0, 0),
+        GLVertex( size, -size, -size, 0, 0, 0),
+        GLVertex( size,  size, -size, 0, 0, 0),
+        GLVertex(-size,  size, -size, 0, 0, 0),
+        GLVertex(-size, -size,  size, 0, 0, 0),
+        GLVertex( size, -size,  size, 0, 0, 0),
+        GLVertex( size,  size,  size, 0, 0, 0),
+        GLVertex(-size,  size,  size, 0, 0, 0)
     };
     
     struct Face {
@@ -586,17 +786,11 @@ void GLCanvas::CreateCube()
     };
     
     Face faces[12] = {
-        // Front face
         {4, 5, 6,  0, 0, 1}, {4, 6, 7,  0, 0, 1},
-        // Back face
         {1, 0, 3,  0, 0, -1}, {1, 3, 2,  0, 0, -1},
-        // Left face
         {0, 4, 7,  -1, 0, 0}, {0, 7, 3,  -1, 0, 0},
-        // Right face
         {5, 1, 2,  1, 0, 0}, {5, 2, 6,  1, 0, 0},
-        // Top face
         {3, 7, 6,  0, 1, 0}, {3, 6, 2,  0, 1, 0},
-        // Bottom face
         {0, 1, 5,  0, -1, 0}, {0, 5, 4,  0, -1, 0}
     };
     
@@ -607,7 +801,6 @@ void GLCanvas::CreateCube()
         tri.v[1] = vertices[faces[i].v2];
         tri.v[2] = vertices[faces[i].v3];
         
-        // Set normals
         for (int j = 0; j < 3; j++)
         {
             tri.v[j].nx = faces[i].nx;
@@ -618,6 +811,10 @@ void GLCanvas::CreateCube()
         m_testMesh.push_back(tri);
     }
 }
+
+// END OF PART 2
+// MarchingCubesApp.cpp - PART 3 of 4
+// Lines 801-1200: GLCanvas methods continued
 
 void GLCanvas::ConvertMarchingCubesTriangles(const std::vector<Triangle>& mcTriangles)
 {
@@ -637,9 +834,7 @@ void GLCanvas::ConvertMarchingCubesTriangles(const std::vector<Triangle>& mcTria
 
 void GLCanvas::RenderMesh()
 {
-    if (m_displayList > 0){
-        glCallList(m_displayList);
-    } 
+    m_meshVBO.render();
 }
 
 void GLCanvas::CalculateFrameRate()
@@ -655,7 +850,6 @@ void GLCanvas::TimeTick()
 {
     CalculateFrameRate();
     
-    // Rotate the object
     if (m_running)
     {
         m_viewRotY += 0.5;
@@ -721,7 +915,6 @@ void GLCanvas::SetResolution(int resolution)
         std::cout << "Terrain detail scale: "
                 << LODCalculator::s_terrainDetailScale << std::endl;
         
-        // For terrain, update using the scene's method
         if (m_cameraMode == FPS && m_scene) {
             LODCalculator::resetStats();
             
@@ -730,7 +923,7 @@ void GLCanvas::SetResolution(int resolution)
                                              LODCalculator::s_fovHorizontal,
                                              LODCalculator::s_nearDist,
                                              LODCalculator::s_farDist,
-                                             3.0f);  // patchSize
+                                             3.0f);
             
             int patchCount = m_scene->getObjectNames().size();
             if (patchCount > 0) {
@@ -741,17 +934,16 @@ void GLCanvas::SetResolution(int resolution)
             }
             
             Refresh();
-            return;  // Don't rebuild scene
+            return;
         }
     }
     
-    // For non-terrain scenes, rebuild is necessary
     RebuildScene();
 }
 
 void GLCanvas::GenerateMarchingCubesMesh()
 {
-    MakeDisplayList(); // Rebuild display list
+    MakeDisplayList();
     Refresh();
 }
 
@@ -763,13 +955,11 @@ void GLCanvas::SaveMeshToOBJ(const wxString& filename)
         return;
     }
     
-    // Convert wxString to std::string
     std::string stdFilename(filename.mb_str());
     
-    // Use the MarchingCubes scene to save
     if (m_scene)
     {
-        m_scene->saveScene(stdFilename, false); // Don't include markers in OpenGL version
+        m_scene->saveScene(stdFilename, false);
         wxMessageBox(wxString::Format(_T("Saved %zu triangles to %s"), 
             m_marchingCubesMesh.size(), filename), _T("Save Complete"));
     }
@@ -791,7 +981,7 @@ void GLCanvas::SetSceneType(MarchingCubes::SceneType type)
 void GLCanvas::RebuildScene()
 {
     auto startTime = std::chrono::high_resolution_clock::now();
-    // Set camera mode FIRST based on scene type
+    
 	if (m_type == MarchingCubes::TERRAIN_GRID && MarchingCubes::field_type == MarchingCubes::TERRAIN) {
 		std::cout<<"MODE=FPS"<<std::endl;
 		m_cameraMode = FPS;
@@ -816,18 +1006,15 @@ void GLCanvas::RebuildScene()
         		CreateGridScene();
             break;
     }
-    GenerateMarchingCubesMesh();  // Add this line
+    GenerateMarchingCubesMesh();
     auto endTime = std::chrono::high_resolution_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime);
      
-     // Update performance display
     updatePerformanceDisplay(duration.count(), m_marchingCubesMesh.size());
- 
 }
+
 void GLCanvas::CreateSingleObjectScene()
 {
-    //cout << "Creating single object scene..." << endl;
-
 	m_cameraMode = ORBITAL;
 	
     MarchingCubes::setField(m_fieldType);
@@ -840,12 +1027,10 @@ void GLCanvas::CreateSingleObjectScene()
     
     auto mcTriangles = m_scene->generateScene(true);
     ConvertMarchingCubesTriangles(mcTriangles);
-    
-    //cout << "Single object: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
+
 void GLCanvas::CreateMultiObjectScene()
 {
-    //cout << "Creating multi-object scene..." << endl;
 	m_cameraMode = ORBITAL;
 	
     MarchingCubes::setField(m_fieldType);
@@ -854,7 +1039,6 @@ void GLCanvas::CreateMultiObjectScene()
     m_scene.reset(new MarchingCubesScene());
     m_scene->setViewpoint(Vector3(0, 0, 8));
     
-    // Multiple objects at different distances (like your original code)
     m_scene->addObject(Vector3(0, 0, -2), Vector3(2, 2, 2), "close");
     m_scene->addObject(Vector3(4, 0, -6), Vector3(2, 2, 2), "medium_right");  
     m_scene->addObject(Vector3(-4, 0, -6), Vector3(2, 2, 2), "medium_left");
@@ -865,14 +1049,10 @@ void GLCanvas::CreateMultiObjectScene()
     
     auto mcTriangles = m_scene->generateScene(true);
     ConvertMarchingCubesTriangles(mcTriangles);
-    
-    //cout << "Multi-object scene: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
 
 void GLCanvas::CreateGridScene()
 {
-    //cout << "Creating custom scene..." << endl;
- 
 	m_cameraMode = ORBITAL;
 	
     MarchingCubes::setField(m_fieldType);
@@ -882,7 +1062,6 @@ void GLCanvas::CreateGridScene()
     m_scene.reset(new MarchingCubesScene());
     m_scene->setViewpoint(Vector3(0, 0, 8));
     
-    // Create a grid of objects
     for (int x = -2; x <= 2; x += 2) {
         for (int y = -2; y <= 2; y += 2) {
             for (int z = -6; z >= -12; z -= 3) {
@@ -896,9 +1075,8 @@ void GLCanvas::CreateGridScene()
     
     auto mcTriangles = m_scene->generateScene(true);
     ConvertMarchingCubesTriangles(mcTriangles);
-    
-    //cout << "Custom grid scene: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
+
 void GLCanvas::CreateCustomScene()
 {
     cout << "Creating terrain grid scene..." << endl;
@@ -916,12 +1094,11 @@ void GLCanvas::CreateCustomScene()
     
     LODCalculator::resetStats();
     
-    // Call the MarchingCubesScene method instead of local method
     m_scene->generateTerrainPatches(m_fpsPosition, m_fpsYaw,
                                     LODCalculator::s_fovHorizontal,
                                     LODCalculator::s_nearDist,
                                     LODCalculator::s_farDist,
-                                    3.0f);  // patchSize
+                                    3.0f);
     
     m_lastTerrainYaw = m_fpsYaw;
     m_lastTerrainPosition = m_fpsPosition;
@@ -938,7 +1115,6 @@ Vector3 GLCanvas::getOpenGLCameraPosition() {
     if (m_cameraMode == FPS) {
         return m_fpsPosition;
     } else {
-        // Existing orbital calculation
         float distance = 15.0f / m_zoom;
         float radX = m_viewRotX * M_PI / 180.0f;
         float radY = m_viewRotY * M_PI / 180.0f;
@@ -957,9 +1133,9 @@ void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) 
     
     if (m_scene) {
         auto sceneStats = m_scene->getPerformanceStats();
-        buildTimeSeconds = sceneStats.totalBuildTime; // Use actual build time from objects
+        buildTimeSeconds = sceneStats.totalBuildTime;
         memoryMB = sceneStats.totalMemoryMB;
-        triangleCount = sceneStats.totalTriangles; // Use actual triangle count
+        triangleCount = sceneStats.totalTriangles;
     }
     
     MainFrame* parent = dynamic_cast<MainFrame*>(GetParent());
@@ -967,6 +1143,10 @@ void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) 
         parent->UpdatePerformanceStats(buildTimeSeconds, memoryMB, triangleCount);
     }
 }
+
+// END OF PART 3
+// MarchingCubesApp.cpp - PART 4 of 4 (FINAL)
+// Lines 1201-end: Event handlers and OnPaint
 
 void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 {
@@ -980,10 +1160,8 @@ void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
         initialized = true;
     }
     
-    // Single clear at start
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     
-    // Set projection
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     
@@ -995,12 +1173,10 @@ void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
         GLfloat aspect = (GLfloat)width / (GLfloat)height;
         gluPerspective(60.0, aspect, 0.1, 200.0);
     } else {
-        // Orbital mode - use height/width for frustum bounds
         GLfloat aspect = (GLfloat)height / (GLfloat)width;
         glFrustum(-1.0 * m_zoom, 1.0 * m_zoom, -aspect * m_zoom, aspect * m_zoom, 5.0, 100.0);
     }
     
-    // Set modelview
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
     
@@ -1009,14 +1185,11 @@ void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
         glRotatef((float)m_viewRotX, 1.0f, 0.0f, 0.0f);
         glRotatef((float)m_viewRotY, 0.0f, 1.0f, 0.0f);
     } else {
-        // FPS camera
         glRotatef(m_fpsPitch, 1.0f, 0.0f, 0.0f);
         glRotatef(m_fpsYaw, 0.0f, 1.0f, 0.0f);
         glTranslatef(-m_fpsPosition.x, -m_fpsPosition.y, -m_fpsPosition.z);
-       //std::cout<<-m_fpsPosition.x<<" "<<-m_fpsPosition.y<<" "<<-m_fpsPosition.z<<" p:"<<m_fpsPitch<<" y:"<<m_fpsYaw<<std::endl;
     }
     
-    // Set rendering state once
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_CULL_FACE);
@@ -1025,11 +1198,11 @@ void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 	else
 		glDisable(GL_LIGHTING);
     
-    // Render mesh
     RenderMesh();
     
     SwapBuffers();
 }
+
 void GLCanvas::OnSize(wxSizeEvent& event)
 {
     wxGLCanvas::OnSize(event);
@@ -1069,13 +1242,12 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
             
             LODCalculator::resetStats();
             
-            // Call the scene's update method
             m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw,
                                              m_lastTerrainPosition, m_lastTerrainYaw,
                                              LODCalculator::s_fovHorizontal,
                                              LODCalculator::s_nearDist,
                                              LODCalculator::s_farDist,
-                                             3.0f);  // patchSize
+                                             3.0f);
             
             int patchCount = m_scene->getObjectNames().size();
             if (patchCount > 0) {
@@ -1109,7 +1281,6 @@ void GLCanvas::OnMouseMove(wxMouseEvent& event)
         double dy = y - m_prevMouseY;
         
         if (m_cameraMode == ORBITAL) {
-            // Existing orbital camera code
             int width, height;
             GetClientSize(&width, &height);
             
@@ -1119,10 +1290,9 @@ void GLCanvas::OnMouseMove(wxMouseEvent& event)
             m_viewRotX += thetaX;
             m_viewRotY += thetaY;
         } else {
-            // FPS camera rotation
             m_fpsYaw += dx * 0.3f;
             m_fpsPitch += dy * 0.3f;
-            m_fpsPitch = std::max(-89.0f, std::min(89.0f, m_fpsPitch)); // Clamp pitch
+            m_fpsPitch = std::max(-89.0f, std::min(89.0f, m_fpsPitch));
         }
         
         m_prevMouseX = x;
@@ -1167,23 +1337,23 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
     bool moved = false;
     
     switch(event.GetKeyCode()) {
-        case WXK_UP:  // Move forward (was 'W')
+        case WXK_UP:
             m_fpsPosition = m_fpsPosition + forward * moveSpeed;
             moved = true;
             break;
             
-        case WXK_DOWN:  // Move backward (was 'S')
+        case WXK_DOWN:
             m_fpsPosition = m_fpsPosition + forward * (-moveSpeed);
             moved = true;
             break;
             
-        case WXK_LEFT:  // Move down altitude (was 'Q')
+        case WXK_LEFT:
             m_fpsPosition.y -= moveSpeed;
             if (m_fpsPosition.y < 0.5f) m_fpsPosition.y = 0.5f;
             moved = true;
             break;
             
-        case WXK_RIGHT:  // Move up altitude (was 'E')
+        case WXK_RIGHT:
             m_fpsPosition.y += moveSpeed;
             if (m_fpsPosition.y > 50.0f) m_fpsPosition.y = 50.0f;
             moved = true;
@@ -1195,14 +1365,12 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
     }
     
     if (moved) {
-		// Adjust view distances based on altitude
 		float heightFactor = std::sqrt(m_fpsPosition.y / 2.0f);
 		heightFactor = std::max(0.5f, std::min(3.0f, heightFactor));
 		
 		LODCalculator::s_nearDist = 3.0f * heightFactor;
 		LODCalculator::s_farDist = 50.0f * heightFactor;
 		
-		// Force update on significant height changes
 		Vector3 posChange = m_fpsPosition - m_lastTerrainPosition;
 		float verticalChange = abs(posChange.y);
 		
@@ -1231,3 +1399,5 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
 		Refresh();
 	}
 }
+
+// END OF PART 4 - END OF FILE
