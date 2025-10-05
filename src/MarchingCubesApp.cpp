@@ -1337,31 +1337,44 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
     bool moved = false;
     
     switch(event.GetKeyCode()) {
-        case WXK_UP:
-            m_fpsPosition = m_fpsPosition + forward * moveSpeed;
-            moved = true;
-            break;
-            
-        case WXK_DOWN:
-            m_fpsPosition = m_fpsPosition + forward * (-moveSpeed);
-            moved = true;
-            break;
-            
-        case WXK_LEFT:
-            m_fpsPosition.y -= moveSpeed;
-            if (m_fpsPosition.y < 0.5f) m_fpsPosition.y = 0.5f;
-            moved = true;
-            break;
-            
-        case WXK_RIGHT:
-            m_fpsPosition.y += moveSpeed;
-            if (m_fpsPosition.y > 50.0f) m_fpsPosition.y = 50.0f;
-            moved = true;
-            break;
-            
-        default:
-            event.Skip();
-            return;
+    
+    case WXK_UP:  // Forward
+        m_fpsPosition = m_fpsPosition + forward * moveSpeed;
+        moved = true;
+        break;
+        
+    case WXK_DOWN:  // Backward
+        m_fpsPosition = m_fpsPosition + forward * (-moveSpeed);
+        moved = true;
+        break;
+        
+    case WXK_LEFT:  // Strafe left
+		m_fpsPosition = m_fpsPosition + right * (-moveSpeed);
+		moved = true;
+		break;
+		
+	case WXK_RIGHT:  // Strafe right
+		m_fpsPosition = m_fpsPosition + right * moveSpeed;
+		moved = true;
+		break;
+		
+	case 'U':  // Move up (altitude)
+	case 'u':
+		m_fpsPosition.y += moveSpeed;
+		if (m_fpsPosition.y > 50.0f) m_fpsPosition.y = 50.0f;
+		moved = true;
+		break;
+		
+	case 'D':  // Move down (altitude)
+	case 'd':
+		m_fpsPosition.y -= moveSpeed;
+		if (m_fpsPosition.y < 0.5f) m_fpsPosition.y = 0.5f;
+		moved = true;
+		break;
+		
+	default:
+		event.Skip();
+		return;
     }
     
     if (moved) {
@@ -1372,9 +1385,10 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
 		LODCalculator::s_farDist = 50.0f * heightFactor;
 		
 		Vector3 posChange = m_fpsPosition - m_lastTerrainPosition;
-		float verticalChange = abs(posChange.y);
 		
-		if (verticalChange > 1.0f) {
+		//std::cout<<"change="<<posChange.length()<<std::endl;
+		
+		//if (posChange.length() > 2.0f) {
 			LODCalculator::resetStats();
 			
 			m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw,
@@ -1393,7 +1407,7 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
 			}
 			
 			m_lastTerrainPosition = m_fpsPosition;
-		}
+		//}
 		
 		m_scene->setViewpoint(m_fpsPosition);
 		Refresh();

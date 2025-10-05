@@ -207,6 +207,10 @@ public:
                                       const Vector3& lastPos, float lastYaw,
                                       float fovHorizontal, float nearDist,
                                       float farDist, float patchSize);
+    // Add to MarchingCubesScene class in MarchingCubes.h
+    bool isInFrustum(const Vector3& patchCenter, float patchSize, 
+                     const Vector3& cameraPos, float cameraYaw, 
+                     float fovHorizontal);
 };
 
 #endif

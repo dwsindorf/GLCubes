@@ -22,10 +22,13 @@ OBJECTS       = $(CFILES:%.cpp=%.o)
 DEFINES       = -DWXWIN -DGLEW_STATIC -w -Wall -Wno-non-virtual-dtor -fno-strict-aliasing
 
 # Compiler flags (include both current and src directories)
-CFLAGS        = $(OPTLVL) $(DEFINES) -I./ -I$(SRCDIR)/
+#CFLAGS        = $(OPTLVL) $(DEFINES) -I./ -I$(SRCDIR)/
 
 # Libraries - let wx-config handle the complexity
-LIBS          = `wx-config --libs --gl_libs`
+#LIBS          = `wx-config --libs --gl_libs`
+
+CFLAGS = $(OPTLVL) $(DEFINES) -I./ -I$(SRCDIR)/ -fopenmp
+LIBS = `wx-config --libs --gl_libs` -lglew32 -lopengl32 -lglu32 -lgomp
 
 #################
 # Build targets

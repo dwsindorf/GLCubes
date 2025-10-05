@@ -249,61 +249,81 @@ std::vector<Triangle> MarchingCubes::generateMesh(
         {4,5}, {5,6}, {6,7}, {7,4},
         {0,4}, {1,5}, {2,6}, {3,7}
     };
- 
-    SurfaceFunction surface = [](float x, float y, float z) -> float {
-        return MarchingCubes::getActiveCache().getValue(x, y, z);
-    };
+    
+    // Get the scalar field function
+    SurfaceFunction fieldFunc = MarchingCubes::field;
      
-    for (int x = 0; x < resolutionX; x++) {
-        for (int y = 0; y < resolutionY; y++) {
-            for (int z = 0; z < resolutionZ; z++) {
-                Vector3 cubeVertices[8];
-                float cubeValues[8];
-                
-                float px = minX + x * stepX;
-                float py = minY + y * stepY;
-                float pz = minZ + z * stepZ;
-                
-                cubeVertices[0] = Vector3(px, py, pz);
-                cubeVertices[1] = Vector3(px + stepX, py, pz);
-                cubeVertices[2] = Vector3(px + stepX, py + stepY, pz);
-                cubeVertices[3] = Vector3(px, py + stepY, pz);
-                cubeVertices[4] = Vector3(px, py, pz + stepZ);
-                cubeVertices[5] = Vector3(px + stepX, py, pz + stepZ);
-                cubeVertices[6] = Vector3(px + stepX, py + stepY, pz + stepZ);
-                cubeVertices[7] = Vector3(px, py + stepY, pz + stepZ);
- 
-                for (int i = 0; i < 8; i++) {
-                    cubeValues[i] = surface(cubeVertices[i].x, cubeVertices[i].y, cubeVertices[i].z);
-                }
-                
-                int cubeIndex = 0;
-                for (int i = 0; i < 8; i++) {
-                    if (cubeValues[i] < isolevel) {
-                        cubeIndex |= (1 << i);
+    #pragma omp parallel
+    {
+        std::vector<Triangle> localTriangles;
+        
+        // Each thread gets its own cache to avoid contention
+        FastVertexCache threadCache;
+        threadCache.scalarField = fieldFunc;
+        
+        SurfaceFunction surface = [&threadCache](float x, float y, float z) -> float {
+            return threadCache.getValue(x, y, z);
+        };
+        
+        #pragma omp for collapse(3) schedule(dynamic, 2)
+        for (int x = 0; x < resolutionX; x++) {
+            for (int y = 0; y < resolutionY; y++) {
+                for (int z = 0; z < resolutionZ; z++) {
+                    Vector3 cubeVertices[8];
+                    float cubeValues[8];
+                    
+                    float px = minX + x * stepX;
+                    float py = minY + y * stepY;
+                    float pz = minZ + z * stepZ;
+                    
+                    cubeVertices[0] = Vector3(px, py, pz);
+                    cubeVertices[1] = Vector3(px + stepX, py, pz);
+                    cubeVertices[2] = Vector3(px + stepX, py + stepY, pz);
+                    cubeVertices[3] = Vector3(px, py + stepY, pz);
+                    cubeVertices[4] = Vector3(px, py, pz + stepZ);
+                    cubeVertices[5] = Vector3(px + stepX, py, pz + stepZ);
+                    cubeVertices[6] = Vector3(px + stepX, py + stepY, pz + stepZ);
+                    cubeVertices[7] = Vector3(px, py + stepY, pz + stepZ);
+     
+                    for (int i = 0; i < 8; i++) {
+                        cubeValues[i] = surface(cubeVertices[i].x, cubeVertices[i].y, cubeVertices[i].z);
                     }
-                }
-                
+                    
+                    int cubeIndex = 0;
+                    for (int i = 0; i < 8; i++) {
+                        if (cubeValues[i] < isolevel) {
+                            cubeIndex |= (1 << i);
+                        }
+                    }
+                    
 #ifdef CULL_CUBES
-                if (edgeTable[cubeIndex] == 0) {
-                    continue;
-                }
-#endif
-              
-                Vector3 vertList[12];
-                for (int i = 0; i < 12; i++) {
-                    if (edgeTable[cubeIndex] & (1 << i)) {
-                        int v1 = edgeVertices[i][0];
-                        int v2 = edgeVertices[i][1];
-                        vertList[i] = interpolateVertex(
-                            cubeVertices[v1], cubeVertices[v2], 
-                            cubeValues[v1], cubeValues[v2], isolevel
-                        );
+                    if (edgeTable[cubeIndex] == 0) {
+                        continue;
                     }
+#endif
+                  
+                    Vector3 vertList[12];
+                    for (int i = 0; i < 12; i++) {
+                        if (edgeTable[cubeIndex] & (1 << i)) {
+                            int v1 = edgeVertices[i][0];
+                            int v2 = edgeVertices[i][1];
+                            vertList[i] = interpolateVertex(
+                                cubeVertices[v1], cubeVertices[v2], 
+                                cubeValues[v1], cubeValues[v2], isolevel
+                            );
+                        }
+                    }
+                    
+                    generateTrianglesForCube(cubeIndex, vertList, localTriangles);
                 }
-                
-                generateTrianglesForCube(cubeIndex, vertList, triangles);
             }
+        }
+        
+        #pragma omp critical
+        {
+            triangles.insert(triangles.end(), 
+                           localTriangles.begin(), 
+                           localTriangles.end());
         }
     }
     
@@ -332,7 +352,7 @@ void LODCalculator::printStats(int totalPatches) {
         std::cout << "  Resolution " << pair.first << ": " 
                   << pair.second << " patches ("
                   << (100.0f * pair.second / totalPatches) << "%)" 
-                  << " voxels:"<<pair.second*pair.first*pair.first<<std::endl;
+                  << " voxels:"<<pair.second*pair.first*pair.first*pair.first/1000<<" k"<<std::endl;
     }
 }
 
@@ -342,30 +362,43 @@ LODParameters LODCalculator::calculateLOD(const Vector3& objectCenter, const Vec
     LODParameters lod;
     
     if (MarchingCubes::scene_type == MarchingCubes::TERRAIN_GRID) {
-        lod.cubeSize = objectSize.x;
-        
-        float distanceRatio = s_nearDist / distance;
-        float idealResolution = 64.0f * distanceRatio * s_terrainDetailScale;
-        
-        lod.resolution = 1;
-        for (int r = 64; r >= 1; r /= 2) {
-            if (idealResolution >= r * 0.7f) {
-                lod.resolution = r;
-                break;
-            }
-        }        
-        recordLOD(lod.resolution);
-        lod.effectiveDetail = lod.cubeSize / lod.resolution;
-    } else {
-        float cubeSize = 0.25f;
-        float referenceDistance = 5.0f;
-        int resolution = (int)(MarchingCubes::baseResolution * referenceDistance / distance);
-        resolution = std::max(2, std::min(32, resolution));
-        
-        lod.cubeSize = cubeSize;
-        lod.resolution = resolution;
-        lod.effectiveDetail = cubeSize / resolution;
-    }
+		lod.cubeSize = objectSize.x;
+
+		float distanceRatio = s_nearDist / distance;
+		float idealResolution = 64.0f * distanceRatio * s_terrainDetailScale;
+
+		// Adaptive max resolution based on distance
+		int maxResolution;
+		if (distance < 5.0f) {
+			maxResolution = 64;  // Very close only
+		} else if (distance < 10.0f) {
+			maxResolution = 32;
+		} else if (distance < 20.0f) {
+			maxResolution = 16;
+		} else {
+			maxResolution = 8;   // Far distance
+		}
+
+		lod.resolution = 1;
+		for (int r = maxResolution; r >= 1; r /= 2) {
+			if (idealResolution >= r * 0.7f) {
+				lod.resolution = r;
+				break;
+			}
+		}
+		recordLOD(lod.resolution);
+		lod.effectiveDetail = lod.cubeSize / lod.resolution;
+	} else {
+		float cubeSize = 0.25f;
+		float referenceDistance = 5.0f;
+		int resolution = (int) (MarchingCubes::baseResolution
+				* referenceDistance / distance);
+		resolution = std::max(2, std::min(32, resolution));
+
+		lod.cubeSize = cubeSize;
+		lod.resolution = resolution;
+		lod.effectiveDetail = cubeSize / resolution;
+	}
     
     return lod;
 }
@@ -899,20 +932,25 @@ void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, flo
     float radYaw = yaw * M_PI / 180.0f;
     
     int patchCount = 0;
+    int culledCount = 0;
     int depthSteps = 20;
     
     m_activePatches.clear();
     std::set<std::string> generatedPatches;
     
-    // Define cross-pattern neighbors (center + 4 cardinal directions)
+    // Camera forward direction
+    Vector3 forward(-sin(radYaw), 0, -cos(radYaw));
+    float halfFOV = fovHorizontal / 2.0f + 0.2f; // Tighter margin
+    float cosFOV = cos(halfFOV);
+    
     int neighbors[][2] = {{0,0}, {-1,0}, {1,0}, {0,-1}, {0,1}};
     
     for (int d = 0; d < depthSteps; d++) {
         float t = (float)d / (depthSteps - 1);
         float dist = nearDist + t * (farDist - nearDist);
         
-        float width = dist * tan(fovHorizontal / 2.0f) * 1.4f;
-        int patchesAcross = (int)ceil(2.0f * width / patchSize) + 4;
+        float width = dist * tan(halfFOV) * 1.2f; // Reduced multiplier
+        int patchesAcross = (int)ceil(2.0f * width / patchSize) + 2; // Less buffer
         
         for (int w = -patchesAcross/2; w <= patchesAcross/2; w++) {
             Vector3 viewPos(w * patchSize, 0, -dist);
@@ -923,7 +961,26 @@ void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, flo
             int gridX = (int)round((viewPosition.x + worldX) / patchSize);
             int gridZ = (int)round((viewPosition.z + worldZ) / patchSize);
             
-            // Add cross-pattern neighbors
+            Vector3 worldPos(gridX * patchSize, 0, gridZ * patchSize);
+            
+            // Frustum culling - normalize the vector first
+            Vector3 toCenter = worldPos - viewPosition;
+            float distance = sqrt(toCenter.x * toCenter.x + toCenter.z * toCenter.z);
+            
+            if (distance > 0.01f) {
+                // Normalize and check angle
+                float nx = toCenter.x / distance;
+                float nz = toCenter.z / distance;
+                float dot = nx * forward.x + nz * forward.z;
+                
+                if (dot < cosFOV) {
+                    culledCount++;
+                    continue; // Outside frustum
+                }
+            }
+            
+            // Add neighbors only for visible patches
+            
             for (int i = 0; i < 5; i++) {
                 int nx = gridX + neighbors[i][0];
                 int nz = gridZ + neighbors[i][1];
@@ -931,19 +988,21 @@ void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, flo
                 std::string name = "patch_" + std::to_string(nx) + "_" + std::to_string(nz);
                 
                 if (generatedPatches.find(name) == generatedPatches.end()) {
-                    Vector3 worldPos(nx * patchSize, 0, nz * patchSize);
+                    Vector3 patchWorldPos(nx * patchSize, 0, nz * patchSize);
                     Vector3 size(patchSize, patchSize * 0.5f, patchSize);
                     
-                    addObject(worldPos, size, name);
+                    addObject(patchWorldPos, size, name);
                     m_activePatches[std::make_pair(d, w)] = name;
                     generatedPatches.insert(name);
                     patchCount++;
                 }
             }
+            
         }
     }
     
-    std::cout << "Generated " << patchCount << " terrain patches" << std::endl;
+    std::cout << "Generated " << patchCount << " terrain patches (culled " 
+              << culledCount << " outside frustum)" << std::endl;
 }
 
 void MarchingCubesScene::updateTerrainIncremental(const Vector3& currentPos, float currentYaw,
@@ -1018,4 +1077,26 @@ void MarchingCubesScene::updateTerrainIncremental(const Vector3& currentPos, flo
    
     std::cout << "Removed " << removed << " patches, added " << added 
               << " patches (total: " << desiredPatchNames.size() << ")" << std::endl;
+}
+bool MarchingCubesScene::isInFrustum(const Vector3& patchCenter, float patchSize,
+                                     const Vector3& cameraPos, float cameraYaw,
+                                     float fovHorizontal) {
+    // Vector from camera to patch
+    Vector3 toCenter = patchCenter - cameraPos;
+    float distance = toCenter.length();
+    
+    if (distance < 0.01f) return true; // Very close, always visible
+    
+    // Camera forward direction
+    float radYaw = cameraYaw * M_PI / 180.0f;
+    Vector3 forward(-sin(radYaw), 0, -cos(radYaw));
+    
+    // Dot product gives cos(angle)
+    float dot = (toCenter.x * forward.x + toCenter.z * forward.z) / distance;
+    
+    // Add margin for patch size
+    float halfFOV = fovHorizontal / 2.0f + 0.3f; // Extra margin
+    float minDot = cos(halfFOV);
+    
+    return dot > minDot;
 }
