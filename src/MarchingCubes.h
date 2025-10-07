@@ -136,6 +136,12 @@ private:
     Vector3 size;
     std::string name;
     FastVertexCache cache;
+    
+    std::vector<Triangle> cachedMesh;
+	bool meshCacheValid;
+	int lastResolution;
+	float lastIsoValue;
+    MarchingCubes::FieldType lastFieldType;
 
     struct ObjectStats {
         int totalMemory = 0;
@@ -153,7 +159,6 @@ private:
         int runtime = 0;
         int savetime = 0;
     };
-
     std::vector<Cube> subdivideVolume(const Vector3& boundsMin, const Vector3& boundsMax, float cubeSize);
     std::vector<Cube> cullEmptyCubes(const std::vector<Cube>& cubes, float isolevel);
     bool cubeIntersectsSurface(const Cube& cube, float isolevel);
@@ -179,6 +184,8 @@ public:
     void printStats();
     void resetStats();
     void clearCache();
+    void invalidateMeshCache();
+
 };
 
 class MarchingCubesScene {
@@ -199,10 +206,11 @@ private:
     std::map<std::string, MarchingCubesObject*> objectMap;
     Vector3 viewpoint;
     std::map<std::pair<int,int>, std::string> m_activePatches;
+    size_t m_totalSceneMemory;
     
 public:
     std::vector<MarchingCubesObject*> objects;
-    
+    MarchingCubesScene() : m_totalSceneMemory(0) {}
     ~MarchingCubesScene();
    
     void setViewpoint(Vector3 vp);

@@ -274,7 +274,7 @@ std::vector<Triangle> MarchingCubes::generateMesh(
     // Reset aggregate stats for this mesh generation
     CacheStats meshStats;
      
-#pragma omp parallel num_threads(4) 
+#pragma omp parallel
     {
         std::vector<Triangle> localTriangles;
         
@@ -435,7 +435,9 @@ LODParameters LODCalculator::calculateLOD(const Vector3& objectCenter, const Vec
 
 // MarchingCubesObject implementation
 MarchingCubesObject::MarchingCubesObject(Vector3 pos, Vector3 sz, std::string nm) 
-    : center(pos), size(sz), name(nm) {}
+    : center(pos), size(sz), name(nm), 
+      meshCacheValid(false), lastResolution(-1), 
+      lastIsoValue(0.0f), lastFieldType(MarchingCubes::INIT) {}
 
 std::string MarchingCubesObject::getName() const { 
     return name; 
@@ -565,6 +567,21 @@ std::vector<Triangle> MarchingCubesObject::generateMeshWithSpatialCulling(
 }
 
 std::vector<Triangle> MarchingCubesObject::generateMesh(const Vector3& viewpoint) {
+    // Calculate new LOD
+    LODParameters newLod = LODCalculator::calculateLOD(center, size, viewpoint);
+    
+    // Check if cache is valid
+    bool lodChanged = (newLod.resolution != lastResolution);
+    bool isoChanged = (MarchingCubes::isoLevel != lastIsoValue);
+    bool fieldChanged = (MarchingCubes::field_type != lastFieldType);
+    
+    if (meshCacheValid && !lodChanged && !isoChanged && !fieldChanged) {
+        // Return cached mesh - reset lastCacheStats to indicate no work done
+        MarchingCubes::lastCacheStats.reset();
+        return cachedMesh;
+    }
+    
+    // Cache is invalid, regenerate mesh
     resetStats();
     auto startTime = std::chrono::high_resolution_clock::now();
     
@@ -572,7 +589,7 @@ std::vector<Triangle> MarchingCubesObject::generateMesh(const Vector3& viewpoint
     MarchingCubes::activeCachePtr = &cache;
     MarchingCubes::currentObjectCenter = center;
 
-    lod = LODCalculator::calculateLOD(center, size, viewpoint);
+    lod = newLod;
             
     float noisePadding = std::max(0.5f, 0.8f + (8.0f - lod.resolution) * 0.1f);
     Vector3 paddedSize = size + Vector3(noisePadding, noisePadding, noisePadding);
@@ -592,9 +609,16 @@ std::vector<Triangle> MarchingCubesObject::generateMesh(const Vector3& viewpoint
     stats.trianglesGenerated = triangles.size();
     stats.totalMemory = getCacheSize() * 12;
     
+    // Update cache
+    cachedMesh = triangles;
+    meshCacheValid = true;
+    lastResolution = lod.resolution;
+    lastIsoValue = MarchingCubes::isoLevel;
+    lastFieldType = MarchingCubes::field_type;
+    
+    // Stats are already in lastCacheStats from generateMeshWithSpatialCulling
     return triangles;
 }
-
 void MarchingCubesObject::keepLargestComponent(std::vector<Triangle>& triangles) {
     if (triangles.empty()) return;
 
@@ -800,6 +824,10 @@ void MarchingCubesObject::clearCache() {
     cache.clear();
 }
 
+void MarchingCubesObject::invalidateMeshCache() {
+    meshCacheValid = false;
+    cachedMesh.clear();
+}
 // MarchingCubesScene implementation
 MarchingCubesScene::~MarchingCubesScene() {
     for (auto obj : objects) {
@@ -833,6 +861,7 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
     
     for (auto obj : objects) {
         auto objTriangles = obj->generateMesh(viewpoint);
+        
 #ifdef CULL_FLOATERS
         obj->keepLargestComponent(objTriangles);
 #endif
@@ -859,7 +888,7 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
 }
 
 void MarchingCubesScene::saveScene(const std::string& filename, bool includeMarkers) {
-    auto allTriangles = generateScene(true);
+    auto allTriangles = generateScene(false);
     
     FILE* file = fopen(filename.c_str(), "w");
     if (!file) {
@@ -952,13 +981,14 @@ MarchingCubesScene::ScenePerformanceStats MarchingCubesScene::getPerformanceStat
     
     for (auto obj : objects) {
         sceneStats.totalBuildTime += obj->stats.runtime / 1e6;
-        //sceneStats.totalMemoryMB += obj->stats.totalMemory;
         sceneStats.totalTriangles += obj->stats.trianglesGenerated;
     }
     sceneStats.totalObjects = objects.size();
  
+    // Use the aggregate stats that were already calculated in generateScene()
     size_t entries = MarchingCubes::lastCacheStats.totalCacheEntries;
-    sceneStats.totalMemoryMB = entries * (sizeof(uint64_t) + sizeof(float)) * 2;  // New - aggregate
+    sceneStats.totalMemoryMB = entries * (sizeof(uint64_t) + sizeof(float)) * 2;
+    
     return sceneStats;
 }
 
@@ -1060,7 +1090,7 @@ void MarchingCubesScene::updateTerrainIncremental(const Vector3& currentPos, flo
     Vector3 posChange = currentPos - lastPos;
     float posDist = sqrt(posChange.x * posChange.x + posChange.z * posChange.z);
     
-    if (yawChange < 10.0f && posDist < 2.0f) {
+    if (yawChange < 5.0f && posDist < 0.5f) { 
         return;
     }
     
@@ -1068,26 +1098,3 @@ void MarchingCubesScene::updateTerrainIncremental(const Vector3& currentPos, flo
     generateTerrainPatches(currentPos, currentYaw, fovHorizontal, nearDist, farDist, patchSize);
 }
 
-
-//bool MarchingCubesScene::isInFrustum(const Vector3& patchCenter, float patchSize,
-//                                     const Vector3& cameraPos, float cameraYaw,
-//                                     float fovHorizontal) {
-//    // Vector from camera to patch
-//    Vector3 toCenter = patchCenter - cameraPos;
-//    float distance = toCenter.length();
-//    
-//    if (distance < 0.01f) return true; // Very close, always visible
-//    
-//    // Camera forward direction
-//    float radYaw = cameraYaw * M_PI / 180.0f;
-//    Vector3 forward(-sin(radYaw), 0, -cos(radYaw));
-//    
-//    // Dot product gives cos(angle)
-//    float dot = (toCenter.x * forward.x + toCenter.z * forward.z) / distance;
-//    
-//    // Add margin for patch size
-//    float halfFOV = fovHorizontal / 2.0f + 0.3f; // Extra margin
-//    float minDot = cos(halfFOV);
-//    
-//    return dot > minDot;
-//}

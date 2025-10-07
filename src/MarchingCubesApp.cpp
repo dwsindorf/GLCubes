@@ -894,16 +894,30 @@ void GLCanvas::SetSmoothNormals(bool smooth)
 void GLCanvas::SetFieldType(MarchingCubes::FieldType type)
 {
     m_fieldType = type;
-	MarchingCubes::field_type=m_fieldType;
+    MarchingCubes::field_type = m_fieldType;
+    
+    // Invalidate all patch caches
+    if (m_scene) {
+        for (auto obj : m_scene->objects) {
+            obj->invalidateMeshCache();
+        }
+    }
 }
 
 void GLCanvas::SetIsoValue(float value)
 {
     m_isoValue = value;
     MarchingCubes::isoLevel = value;
+    
+    // Invalidate all patch caches
+    if (m_scene) {
+        for (auto obj : m_scene->objects) {
+            obj->invalidateMeshCache();
+        }
+    }
+    
     RebuildScene();
 }
-
 void GLCanvas::SetResolution(int resolution)
 {
     m_baseResolution = (float)resolution;
@@ -927,7 +941,7 @@ void GLCanvas::SetResolution(int resolution)
             
             int patchCount = m_scene->getObjectNames().size();
             if (patchCount > 0) {
-                auto mcTriangles = m_scene->generateScene(true);
+                auto mcTriangles = m_scene->generateScene(false);
                 ConvertMarchingCubesTriangles(mcTriangles);
                 MakeDisplayList();
                 LODCalculator::printStats(patchCount);
@@ -1025,7 +1039,7 @@ void GLCanvas::CreateSingleObjectScene()
     
     m_scene->addObject(Vector3(0, 0, -2), Vector3(4, 4, 4), "main_object");
     
-    auto mcTriangles = m_scene->generateScene(true);
+    auto mcTriangles = m_scene->generateScene(false);
     ConvertMarchingCubesTriangles(mcTriangles);
 }
 
@@ -1047,7 +1061,7 @@ void GLCanvas::CreateMultiObjectScene()
     m_scene->addObject(Vector3(6, 2, -14), Vector3(3, 3, 3), "very_far_right");
     m_scene->addObject(Vector3(-6, -2, -18), Vector3(4, 4, 4), "distant");
     
-    auto mcTriangles = m_scene->generateScene(true);
+    auto mcTriangles = m_scene->generateScene(false);
     ConvertMarchingCubesTriangles(mcTriangles);
 }
 
@@ -1073,7 +1087,7 @@ void GLCanvas::CreateGridScene()
         }
     }
     
-    auto mcTriangles = m_scene->generateScene(true);
+    auto mcTriangles = m_scene->generateScene(false);
     ConvertMarchingCubesTriangles(mcTriangles);
 }
 
@@ -1103,7 +1117,7 @@ void GLCanvas::CreateCustomScene()
     m_lastTerrainYaw = m_fpsYaw;
     m_lastTerrainPosition = m_fpsPosition;
     
-    auto mcTriangles = m_scene->generateScene(true);
+    auto mcTriangles = m_scene->generateScene(false);
     ConvertMarchingCubesTriangles(mcTriangles);
     
     LODCalculator::printStats(m_scene->objects.size());
@@ -1143,10 +1157,6 @@ void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) 
         parent->UpdatePerformanceStats(buildTimeSeconds, memoryMB, triangleCount);
     }
 }
-
-// END OF PART 3
-// MarchingCubesApp.cpp - PART 4 of 4 (FINAL)
-// Lines 1201-end: Event handlers and OnPaint
 
 void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 {
@@ -1251,7 +1261,7 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
             
             int patchCount = m_scene->getObjectNames().size();
             if (patchCount > 0) {
-                auto mcTriangles = m_scene->generateScene(true);
+                auto mcTriangles = m_scene->generateScene(false);
                 ConvertMarchingCubesTriangles(mcTriangles);
                 MakeDisplayList();
                 
@@ -1378,40 +1388,42 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
     }
     
     if (moved) {
-		float heightFactor = std::sqrt(m_fpsPosition.y / 2.0f);
-		heightFactor = std::max(0.5f, std::min(3.0f, heightFactor));
-		
-		LODCalculator::s_nearDist = 3.0f * heightFactor;
-		LODCalculator::s_farDist = 50.0f * heightFactor;
-		
-		Vector3 posChange = m_fpsPosition - m_lastTerrainPosition;
-		
-		//std::cout<<"change="<<posChange.length()<<std::endl;
-		
-		//if (posChange.length() > 2.0f) {
-			LODCalculator::resetStats();
-			
-			m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw,
-											 m_lastTerrainPosition, m_lastTerrainYaw,
-											 LODCalculator::s_fovHorizontal,
-											 LODCalculator::s_nearDist,
-											 LODCalculator::s_farDist,
-											 3.0f);
-			
-			int patchCount = m_scene->getObjectNames().size();
-			if (patchCount > 0) {
-				auto mcTriangles = m_scene->generateScene(true);
-				ConvertMarchingCubesTriangles(mcTriangles);
-				MakeDisplayList();
-				LODCalculator::printStats(patchCount);
-			}
-			
-			m_lastTerrainPosition = m_fpsPosition;
-		//}
-		
-		m_scene->setViewpoint(m_fpsPosition);
-		Refresh();
-	}
+        float heightFactor = std::sqrt(m_fpsPosition.y / 2.0f);
+        heightFactor = std::max(0.5f, std::min(3.0f, heightFactor));
+        
+        LODCalculator::s_nearDist = 3.0f * heightFactor;
+        LODCalculator::s_farDist = 50.0f * heightFactor;
+        
+        Vector3 posChange = m_fpsPosition - m_lastTerrainPosition;
+        
+        auto totalStart = std::chrono::high_resolution_clock::now();  // <-- ADD THIS
+        
+        LODCalculator::resetStats();
+        
+        m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw,
+                                         m_lastTerrainPosition, m_lastTerrainYaw,
+                                         LODCalculator::s_fovHorizontal,
+                                         LODCalculator::s_nearDist,
+                                         LODCalculator::s_farDist,
+                                         3.0f);
+        
+        int patchCount = m_scene->getObjectNames().size();
+        if (patchCount > 0) {
+            auto mcTriangles = m_scene->generateScene(false);
+            ConvertMarchingCubesTriangles(mcTriangles);
+            MakeDisplayList();
+            LODCalculator::printStats(patchCount);
+        }
+        
+        m_lastTerrainPosition = m_fpsPosition;
+        
+        auto endTime = std::chrono::high_resolution_clock::now();  // <-- ADD THIS
+        auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - totalStart);  // <-- ADD THIS
+        updatePerformanceDisplay(duration.count(), m_marchingCubesMesh.size());  // <-- ADD THIS
+        
+        m_scene->setViewpoint(m_fpsPosition);
+        Refresh();
+    }
 }
 
 // END OF PART 4 - END OF FILE
