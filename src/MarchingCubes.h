@@ -61,6 +61,18 @@ protected:
     void generateTrianglesForCube(int cubeIndex, const Vector3 vertList[12], std::vector<Triangle>& triangles);
 
 public:
+ 
+    struct CacheStats {
+		int totalHits = 0;
+		int totalMisses = 0;
+		int totalCacheEntries = 0;
+
+		void reset() {
+			totalHits = totalMisses = totalCacheEntries = 0;
+		}
+	};
+    
+    static CacheStats lastCacheStats;
     static Vector3 currentObjectCenter;
     static float isoLevel;
   
@@ -87,6 +99,7 @@ public:
     static FastVertexCache& getActiveCache();
     static void clearCache();
     static void setField(FieldType);
+    static void printAggregateMemoryUsage();
 
     std::vector<Triangle> generateMesh(float minX, float maxX, float minY, float maxY, float minZ, float maxZ,
                                       int resolutionX, int resolutionY, int resolutionZ, float cubesize, 
@@ -191,6 +204,7 @@ public:
     std::vector<MarchingCubesObject*> objects;
     
     ~MarchingCubesScene();
+   
     void setViewpoint(Vector3 vp);
     Vector3 getViewpoint() const;
     void addObject(Vector3 center, Vector3 size, std::string name);
