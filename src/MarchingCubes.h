@@ -170,6 +170,7 @@ public:
     LODParameters lod;
 
     MarchingCubesObject(Vector3 pos, Vector3 sz, std::string nm);
+    ~MarchingCubesObject(); 
     std::string getName() const;
     size_t getCacheSize() const;
     Vector3 getCenter() const;

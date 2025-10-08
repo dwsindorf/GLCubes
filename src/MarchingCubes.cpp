@@ -159,6 +159,14 @@ float LODCalculator::s_fovHorizontal = 70.0f * M_PI / 180.0f;
 float LODCalculator::s_nearDist = 3.0f;
 float LODCalculator::s_farDist = 80.0f;
 
+// Add after the constructor
+MarchingCubesObject::~MarchingCubesObject() {
+    // Cache is automatically cleaned up, but we can track it
+    #ifdef PRINT_STATS
+    std::cout << "Deleting patch '" << name << "' with " 
+              << cache.getCacheSize() << " cache entries" << std::endl;
+    #endif
+}
 // MarchingCubes implementation
 void MarchingCubes::setActiveCache(FastVertexCache* cachePtr) {
     activeCachePtr = cachePtr;
@@ -979,15 +987,21 @@ void MarchingCubesScene::saveScene(const std::string& filename, bool includeMark
 MarchingCubesScene::ScenePerformanceStats MarchingCubesScene::getPerformanceStats() {
     ScenePerformanceStats sceneStats;
     
+    size_t totalPersistentMemory = 0;
+    
     for (auto obj : objects) {
         sceneStats.totalBuildTime += obj->stats.runtime / 1e6;
         sceneStats.totalTriangles += obj->stats.trianglesGenerated;
+        
+        // Persistent memory = cached mesh + small corner cache
+        size_t meshMemory = obj->stats.trianglesGenerated * sizeof(Triangle);
+        size_t cornerCache = obj->getCacheSize() * (sizeof(uint64_t) + sizeof(float)) * 2;
+        
+        totalPersistentMemory += meshMemory + cornerCache;
     }
     sceneStats.totalObjects = objects.size();
- 
-    // Use the aggregate stats that were already calculated in generateScene()
-    size_t entries = MarchingCubes::lastCacheStats.totalCacheEntries;
-    sceneStats.totalMemoryMB = entries * (sizeof(uint64_t) + sizeof(float)) * 2;
+    
+    sceneStats.totalMemoryMB = totalPersistentMemory;
     
     return sceneStats;
 }

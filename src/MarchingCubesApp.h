@@ -1,6 +1,12 @@
 #ifndef _MARCHINGCUBES_APP_H_
 #define _MARCHINGCUBES_APP_H_
 
+#ifdef _WIN32
+#define GLEW_STATIC
+#include <GL/glew.h>
+#include <windows.h>
+#endif
+
 #include <unordered_map>
 #include "wx/defs.h"
 #include "wx/app.h"
@@ -17,23 +23,17 @@
 #include "wx/slider.h"
 #include "wx/spinctrl.h"
 
-#ifdef __DARWIN__
-    #include <OpenGL/gl.h>
-    #include <OpenGL/glu.h>
-#else
-    #include <GL/gl.h>
-    #include <GL/glu.h>
-#endif
-
 #include <vector>
 #include <memory>
 
 // Include MarchingCubes system
 #include "Vector3.h"
 #include "MarchingCubes.h"
+#include "GLShaders.h"
 
 // Forward declarations
 class GLCanvas;
+
 
 /* Main Application Class */
 class MarchingCubesApp : public wxApp
@@ -152,6 +152,9 @@ public:
     size_t getVertexCount() const { return vertexCount; }
     size_t getIndexCount() const { return indexCount; }
     bool isIndexed() const { return useIndexing; }
+    
+    GLuint getVBO() const { return vbo; }
+    GLuint getIBO() const { return ibo; }
 };
 
 /* Vertex Indexing Helper */
@@ -244,7 +247,10 @@ class GLCanvas : public wxGLCanvas
     int m_resolution;
     Vector3 m_objectCenter;
     Vector3 m_objectSize;
- 
+
+    ShaderProgram m_phongShader;
+    bool m_useShaders;
+
      // MarchingCubes scene
     std::unique_ptr<MarchingCubesScene> m_scene;
     
@@ -258,12 +264,11 @@ class GLCanvas : public wxGLCanvas
     void CalculateFrameRate();
     void updatePerformanceDisplay(long buildTimeMs, size_t triangleCount);
     Vector3 getOpenGLCameraPosition();
+    void SetupShaderUniforms();
+    
 public:
     int m_timerInterval;
     bool m_running;
-    
-public:
- 
     MarchingCubes::SceneType m_type;
 
     void SetSceneType(MarchingCubes::SceneType type);

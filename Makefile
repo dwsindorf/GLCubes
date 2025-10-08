@@ -14,12 +14,13 @@ OPTLVL        = -g
 
 # Source files (in src directory, objects in current directory)
 SRCDIR        = src
-CFILES        = MarchingCubesApp.cpp MarchingCubes.cpp CubeTables.cpp PerlinNoise.cpp
+#CFILES        = MarchingCubesApp.cpp MarchingCubes.cpp CubeTables.cpp PerlinNoise.cpp GLShaders.cpp
+CFILES        = MarchingCubesApp.cpp MarchingCubes.cpp CubeTables.cpp PerlinNoise.cpp GLShaders.cpp glew.cpp
 SOURCES       = $(addprefix $(SRCDIR)/, $(CFILES))
 OBJECTS       = $(CFILES:%.cpp=%.o)
 
 # Defines - matching working wxgears configuration
-DEFINES       = -DWXWIN -DGLEW_STATIC -w -Wall -Wno-non-virtual-dtor -fno-strict-aliasing
+DEFINES       = -DWXWIN -DGLEW_STATIC -DGLUE -w -Wall -Wno-non-virtual-dtor -fno-strict-aliasing -fpermissive
 
 # Compiler flags (include both current and src directories)
 #CFLAGS        = $(OPTLVL) $(DEFINES) -I./ -I$(SRCDIR)/
@@ -27,16 +28,17 @@ DEFINES       = -DWXWIN -DGLEW_STATIC -w -Wall -Wno-non-virtual-dtor -fno-strict
 # Libraries - let wx-config handle the complexity
 #LIBS          = `wx-config --libs --gl_libs`
 
-CFLAGS = $(OPTLVL) $(DEFINES) -I./ -I$(SRCDIR)/ -fopenmp
-LIBS = `wx-config --libs --gl_libs` -lglew32 -lopengl32 -lglu32 -lgomp
-
+CFLAGS = $(OPTLVL) $(DEFINES) -I./ -I$(SRCDIR)/ -fopenmp 
+#LIBS = `wx-config --libs --gl_libs` -lglew32 -lopengl32 -lglu32 -lgomp
+#LIBS = -lglew32 -lopengl32 -lglu32 `wx-config --libs --gl_libs` -lgomp
+LIBS = -lglew32 -lopengl32 -lglu32 `wx-config --libs --gl_libs` -lgomp
 #################
 # Build targets
 #################
 build: $(OBJECTS) program
 
 program: $(OBJECTS)
-	$(CC) $(CFLAGS) -o $(PROGRAM) $(OBJECTS) $(LIBS)
+	$(CC) $(CFLAGS) -o $(PROGRAM) $(OBJECTS) $(LIBS) 
 	@echo "######## Build Complete ##########"
 
 # Compile rule: create .o files in current directory from .cpp files in src/
@@ -81,5 +83,7 @@ MarchingCubesApp.o: $(SRCDIR)/MarchingCubesApp.cpp $(SRCDIR)/MarchingCubesApp.h 
 MarchingCubes.o: $(SRCDIR)/MarchingCubes.cpp $(SRCDIR)/MarchingCubes.h $(SRCDIR)/Vector3.h $(SRCDIR)/PerlinNoise.h
 CubeTables.o: $(SRCDIR)/CubeTables.cpp $(SRCDIR)/MarchingCubes.h
 PerlinNoise.o: $(SRCDIR)/PerlinNoise.cpp $(SRCDIR)/PerlinNoise.h
+glew.o: $(SRCDIR)/glew.cpp
+GLShaders.o: $(SRCDIR)/GLShaders.cpp $(SRCDIR)/GLShaders.h
 
 .PHONY: build clean run showenv help

@@ -3,7 +3,6 @@
 #pragma interface
 #endif
 
-// For compilers that support precompilation, includes "wx.h".
 #include "wx/wxprec.h"
 
 #ifndef WX_PRECOMP
@@ -14,6 +13,13 @@
     #error "OpenGL required: set wxUSE_GLCANVAS to 1 and rebuild the library"
 #endif
 
+// CRITICAL: Include GLEW first, before any other GL headers!
+#ifdef _WIN32
+#define GLEW_STATIC
+#include <GL/glew.h>
+#include <windows.h>
+#endif
+
 #include "MarchingCubesApp.h"
 #include <iostream>
 #include <cmath>
@@ -21,57 +27,13 @@
 using namespace std;
 
 #ifdef _WIN32
-#include <windows.h>
-#include <GL/gl.h>
-#include <GL/glext.h>  // This defines PFNGLGENBUFFERSPROC etc.
 
-// VBO function pointers
-PFNGLGENBUFFERSPROC glGenBuffers = NULL;
-PFNGLDELETEBUFFERSPROC glDeleteBuffers = NULL;
-PFNGLBINDBUFFERPROC glBindBuffer = NULL;
-PFNGLBUFFERDATAPROC glBufferData = NULL;
+#include <fstream>
+#include <sstream>
 
-void initVBOExtensions() {
-    std::cout << "=== Loading VBO extensions ===" << std::endl;
-    
-    // Check if we have a valid OpenGL context
-    const GLubyte* version = glGetString(GL_VERSION);
-    const GLubyte* vendor = glGetString(GL_VENDOR);
-    std::cout << "OpenGL Version: " << version << std::endl;
-    std::cout << "OpenGL Vendor: " << vendor << std::endl;
-    
-    glGenBuffers = (PFNGLGENBUFFERSPROC)wglGetProcAddress("glGenBuffers");
-    //std::cout << "glGenBuffers address: " << (void*)glGenBuffers << std::endl;
-    
-    glDeleteBuffers = (PFNGLDELETEBUFFERSPROC)wglGetProcAddress("glDeleteBuffers");
-    //std::cout << "glDeleteBuffers address: " << (void*)glDeleteBuffers << std::endl;
-    
-    glBindBuffer = (PFNGLBINDBUFFERPROC)wglGetProcAddress("glBindBuffer");
-    //std::cout << "glBindBuffer address: " << (void*)glBindBuffer << std::endl;
-    
-    glBufferData = (PFNGLBUFFERDATAPROC)wglGetProcAddress("glBufferData");
-    //std::cout << "glBufferData address: " << (void*)glBufferData << std::endl;
-    
-    // Try ARB versions if standard versions fail
-    if (!glGenBuffers) {
-        std::cout << "Trying ARB versions..." << std::endl;
-        glGenBuffers = (PFNGLGENBUFFERSPROC)wglGetProcAddress("glGenBuffersARB");
-        glDeleteBuffers = (PFNGLDELETEBUFFERSPROC)wglGetProcAddress("glDeleteBuffersARB");
-        glBindBuffer = (PFNGLBINDBUFFERPROC)wglGetProcAddress("glBindBufferARB");
-        glBufferData = (PFNGLBUFFERDATAPROC)wglGetProcAddress("glBufferDataARB");
-        
-        std::cout << "glGenBuffersARB address: " << (void*)glGenBuffers << std::endl;
-    }
-    
-    if (!glGenBuffers || !glDeleteBuffers || !glBindBuffer || !glBufferData) {
-        std::cerr << "ERROR: Failed to load VBO extensions!" << std::endl;
-        std::cerr << "Your OpenGL version may not support VBOs" << std::endl;
-    } else {
-        std::cout << "VBO extensions loaded successfully!" << std::endl;
-    }
-    std::cout << "=== Done loading extensions ===" << std::endl;
-}
 #endif
+
+#define USE_SHADERS
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -117,13 +79,6 @@ void MeshVBO::uploadIndexed(const std::vector<GLVertex>& vertices,
     
     if (vertices.empty() || indices.empty()) return;
  
-//#ifdef _WIN32
-//    // Safety check - if VBO functions aren't loaded, abort
-//    if (!glGenBuffers || !glBindBuffer || !glBufferData) {
-//        std::cerr << "ERROR: VBO functions not loaded! Cannot upload mesh." << std::endl;
-//        return;
-//    }
-//#endif
     // Upload vertices
     glGenBuffers(1, &vbo);
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
@@ -400,13 +355,7 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     m_canvas->m_type=MarchingCubes::TERRAIN_GRID;
     MarchingCubes::scene_type=MarchingCubes::TERRAIN_GRID;
     m_running = false;
-    //m_canvas->SetSceneType(MarchingCubes::TERRAIN_GRID);
 }
-
-// END OF PART 1
-
-// MarchingCubesApp.cpp - PART 2 of 4
-// Lines 401-800: MainFrame event handlers and GLCanvas methods
 
 void MainFrame::UpdatePerformanceStats(double timeSeconds, size_t memoryMB, size_t triangles) {
     m_buildTime->SetValue(wxString::Format(_T("%.1f s"), timeSeconds));
@@ -634,7 +583,8 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     m_running = false;
     m_timerInterval = 16;
     
-    
+    ShaderProgram m_phongShader;
+    m_useShaders = false;
 }
 
 GLCanvas::~GLCanvas()
@@ -650,6 +600,24 @@ GLCanvas::~GLCanvas()
 void GLCanvas::InitGL()
 {
     SetCurrent(*m_context);
+    
+#ifdef _WIN32
+    GLenum err = glewInit();
+    if (err != GLEW_OK) {
+        std::cerr << "GLEW initialization failed: " << glewGetErrorString(err) << std::endl;
+        return;
+    }
+    std::cout << "GLEW initialized successfully" << std::endl;
+    std::cout << "OpenGL Version: " << glGetString(GL_VERSION) << std::endl;
+#endif
+
+    if (m_phongShader.loadFromFiles("shaders/phong.vert", "shaders/phong.frag")) {
+		m_useShaders = true;
+		std::cout << "Phong shaders loaded!" << std::endl;
+	} else {
+		m_useShaders = false;
+		std::cout << "Shaders failed, using fixed pipeline" << std::endl;
+	}
     glClearColor(0.4f, 0.5f, 0.7f, 1.0f);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -659,11 +627,6 @@ void GLCanvas::InitGL()
     SetupLighting();
     CreateCube();
     
-#ifdef _WIN32
-    // Load VBO extensions AFTER OpenGL is fully initialized
-    initVBOExtensions();
-#endif
-   // MakeDisplayList();
     
     const GLubyte *version = glGetString(GL_VERSION);
     cout << "OpenGL Version: " << version << endl;
@@ -832,11 +795,53 @@ void GLCanvas::ConvertMarchingCubesTriangles(const std::vector<Triangle>& mcTria
     }
 }
 
+
+#ifdef USE_SHADERS
+void GLCanvas::RenderMesh()
+{
+    if (m_meshVBO.getVBO() == 0) return;
+    
+    if (m_useShaders) {
+        // Shader-based rendering
+        SetupShaderUniforms();
+        
+        glBindBuffer(GL_ARRAY_BUFFER, m_meshVBO.getVBO());
+        
+        GLint posLoc = m_phongShader.getAttributeLocation("position");
+        GLint normLoc = m_phongShader.getAttributeLocation("normal");
+        
+        glEnableVertexAttribArray(posLoc);
+        glEnableVertexAttribArray(normLoc);
+        
+        glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)0);
+        glVertexAttribPointer(normLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)(3 * sizeof(float)));
+        
+        if (m_meshVBO.isIndexed()) {
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_meshVBO.getIBO());
+            glDrawElements(GL_TRIANGLES, m_meshVBO.getIndexCount(), GL_UNSIGNED_INT, 0);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        } else {
+            glDrawArrays(GL_TRIANGLES, 0, m_meshVBO.getVertexCount());
+        }
+        
+        glDisableVertexAttribArray(posLoc);
+        glDisableVertexAttribArray(normLoc);
+        
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        m_phongShader.unuse();
+    } else {
+        // Fixed function pipeline fallback
+        m_meshVBO.render();
+    }
+}
+#else
+
 void GLCanvas::RenderMesh()
 {
     m_meshVBO.render();
 }
 
+#endif
 void GLCanvas::CalculateFrameRate()
 {
     m_frameCount++;
@@ -1158,6 +1163,50 @@ void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) 
     }
 }
 
+void GLCanvas::SetupShaderUniforms() {
+    if (!m_useShaders) return;
+    
+    m_phongShader.use();
+    
+    // Get matrices
+    float modelView[16], projection[16];
+    glGetFloatv(GL_MODELVIEW_MATRIX, modelView);
+    glGetFloatv(GL_PROJECTION_MATRIX, projection);
+    
+    // Calculate normal matrix (transpose of inverse of upper 3x3 modelview)
+    // For uniform scaling, we can just use the upper 3x3 directly
+    float normalMatrix[9] = {
+        modelView[0], modelView[1], modelView[2],
+        modelView[4], modelView[5], modelView[6],
+        modelView[8], modelView[9], modelView[10]
+    };
+    
+    // Set matrices
+    m_phongShader.setUniform("modelViewMatrix", modelView, 16);
+    m_phongShader.setUniform("projectionMatrix", projection, 16);
+    m_phongShader.setUniform("normalMatrix", normalMatrix, 9);
+    
+    // Light properties (in eye space)
+    float lightPos[3] = {5.0f, 5.0f, 10.0f};
+    float lightAmb[3] = {0.2f, 0.2f, 0.2f};
+    float lightDiff[3] = {0.8f, 0.8f, 0.8f};
+    float lightSpec[3] = {1.0f, 1.0f, 1.0f};
+    
+    m_phongShader.setUniform("lightPosition", lightPos, 3);
+    m_phongShader.setUniform("lightAmbient", lightAmb, 3);
+    m_phongShader.setUniform("lightDiffuse", lightDiff, 3);
+    m_phongShader.setUniform("lightSpecular", lightSpec, 3);
+    
+    // Material properties
+    float matAmb[3] = {0.3f, 0.3f, 0.3f};
+    float matDiff[3] = {0.7f, 0.7f, 0.7f};
+    float matSpec[3] = {0.5f, 0.5f, 0.5f};
+    
+    m_phongShader.setUniform("materialAmbient", matAmb, 3);
+    m_phongShader.setUniform("materialDiffuse", matDiff, 3);
+    m_phongShader.setUniform("materialSpecular", matSpec, 3);
+    m_phongShader.setUniform("materialShininess", 50.0f);
+}
 void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 {
     wxPaintDC dc(this);
