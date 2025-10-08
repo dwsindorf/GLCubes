@@ -251,6 +251,10 @@ class GLCanvas : public wxGLCanvas
     ShaderProgram m_phongShader;
     bool m_useShaders;
 
+    bool m_useTriplanar;
+    GLuint m_rockTexture;
+    ShaderProgram m_triplanarShader; 
+
      // MarchingCubes scene
     std::unique_ptr<MarchingCubesScene> m_scene;
     
@@ -265,6 +269,8 @@ class GLCanvas : public wxGLCanvas
     void updatePerformanceDisplay(long buildTimeMs, size_t triangleCount);
     Vector3 getOpenGLCameraPosition();
     void SetupShaderUniforms();
+    void SetupTriplanarUniforms(); 
+    
     
 public:
     int m_timerInterval;

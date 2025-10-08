@@ -128,6 +128,16 @@ float terrain3D(float x, float y, float z) {
     static PerlinNoise noise1(12345);
     static PerlinNoise noise2(67890);
     
+    // Modulate floor height with 2D noise
+    float baseFloorHeight = 0.5f;
+    float floorNoise = noise1.octaveNoise(x * 0.1f, 0, z * 0.1f, 2, 0.5f) * 0.3f;
+    float floorHeight = baseFloorHeight + floorNoise;
+    
+    // Hard cutoff below modulated floor
+    if (y < floorHeight) {
+        return 1.0f;
+    }
+    
     float scale1 = 0.3f;
     float scale2 = 0.8f;
      

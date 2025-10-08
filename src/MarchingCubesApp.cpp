@@ -39,6 +39,89 @@ using namespace std;
 #define M_PI 3.14159265358979323846
 #endif
 
+// Add this helper function after the includes
+GLuint LoadTextureFromFile(const std::string& filename) {
+    //std::cout << "Attempting to load texture: " << filename << std::endl;
+    
+    // Check if file exists using standard C++
+    std::ifstream testFile(filename);
+    if (!testFile.good()) {
+        std::cerr << "File does not exist or cannot be opened: " << filename << std::endl;
+        return 0;
+    }
+    testFile.close();
+    
+    wxImage image(filename, wxBITMAP_TYPE_ANY);
+    if (!image.IsOk()) {
+        std::cerr << "wxImage failed to load: " << filename << std::endl;
+        return 0;
+    }
+    
+    std::cout << "Image loaded successfully: " << image.GetWidth() << "x" 
+              << image.GetHeight() << std::endl;
+    
+    // Flip vertically (OpenGL expects bottom-left origin)
+    image = image.Mirror(false);
+    
+    int width = image.GetWidth();
+    int height = image.GetHeight();
+    unsigned char* data = image.GetData();
+    
+    GLuint texID;
+    glGenTextures(1, &texID);
+    glBindTexture(GL_TEXTURE_2D, texID);
+    
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, width, height, 0, 
+                 GL_RGB, GL_UNSIGNED_BYTE, data);
+    
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    
+    glGenerateMipmap(GL_TEXTURE_2D);
+    
+    std::cout << "Texture uploaded to GPU (ID: " << texID << ")" << std::endl;
+    
+    return texID;
+}
+// Generate a simple procedural rock texture
+GLuint GenerateProceduralRockTexture(int size = 256) {
+    std::vector<unsigned char> data(size * size * 3);
+    
+    // Create a simple noise pattern
+    for (int y = 0; y < size; y++) {
+        for (int x = 0; x < size; x++) {
+            int idx = (y * size + x) * 3;
+            
+            // Base gray color with some variation
+            float noise = (rand() % 100) / 100.0f * 0.3f + 0.4f;
+            unsigned char gray = (unsigned char)(noise * 255);
+            
+            data[idx + 0] = gray;      // R
+            data[idx + 1] = gray;      // G
+            data[idx + 2] = gray;      // B
+        }
+    }
+    
+    GLuint texID;
+    glGenTextures(1, &texID);
+    glBindTexture(GL_TEXTURE_2D, texID);
+    
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, size, size, 0, 
+                 GL_RGB, GL_UNSIGNED_BYTE, data.data());
+    
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    
+    glGenerateMipmap(GL_TEXTURE_2D);
+    
+    std::cout << "Generated procedural rock texture (" << size << "x" << size << ")" << std::endl;
+    
+    return texID;
+}
 //************************************************************
 // MeshVBO Implementation
 //************************************************************
@@ -585,6 +668,8 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     
     ShaderProgram m_phongShader;
     m_useShaders = false;
+    m_useTriplanar = true;
+    m_rockTexture = 0;
 }
 
 GLCanvas::~GLCanvas()
@@ -611,14 +696,41 @@ void GLCanvas::InitGL()
     std::cout << "OpenGL Version: " << glGetString(GL_VERSION) << std::endl;
 #endif
 
-    if (m_phongShader.loadFromFiles("shaders/phong.vert", "shaders/phong.frag")) {
+    wxInitAllImageHandlers();
+    
+	if (m_phongShader.loadFromFiles("shaders/phong.vert",
+			"shaders/phong.frag")) {
 		m_useShaders = true;
 		std::cout << "Phong shaders loaded!" << std::endl;
 	} else {
 		m_useShaders = false;
-		std::cout << "Shaders failed, using fixed pipeline" << std::endl;
+		std::cout << "Phong shaders failed, using fixed pipeline" << std::endl;
 	}
-    glClearColor(0.4f, 0.5f, 0.7f, 1.0f);
+
+	// Load Triplanar shaders
+	if (m_triplanarShader.loadFromFiles("shaders/triplanar.vert", "shaders/triplanar.frag")) {
+	    std::cout << "Triplanar shaders loaded!" << std::endl;
+	    
+	    // Try to load rock texture from file
+	    m_rockTexture = LoadTextureFromFile("textures/rock.jpg");
+	    if (m_rockTexture == 0) {
+	        m_rockTexture = LoadTextureFromFile("textures/rock.png");
+	    }
+	    
+	    // If file loading failed, generate procedural texture
+	    if (m_rockTexture == 0) {
+	        std::cout << "Generating procedural rock texture..." << std::endl;
+	        m_rockTexture = GenerateProceduralRockTexture(256);
+	    }
+	    
+	    if (m_rockTexture != 0) {
+	        std::cout << "Rock texture ready (ID: " << m_rockTexture << ")" << std::endl;
+	        m_useTriplanar = true;  // Enable triplanar by default
+	    }
+	} else {
+	    std::cout << "Triplanar shaders failed to load" << std::endl;
+	}
+	glClearColor(0.4f, 0.5f, 0.7f, 1.0f);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_CULL_FACE);
@@ -795,53 +907,74 @@ void GLCanvas::ConvertMarchingCubesTriangles(const std::vector<Triangle>& mcTria
     }
 }
 
-
-#ifdef USE_SHADERS
 void GLCanvas::RenderMesh()
 {
     if (m_meshVBO.getVBO() == 0) return;
     
     if (m_useShaders) {
-        // Shader-based rendering
-        SetupShaderUniforms();
-        
-        glBindBuffer(GL_ARRAY_BUFFER, m_meshVBO.getVBO());
-        
-        GLint posLoc = m_phongShader.getAttributeLocation("position");
-        GLint normLoc = m_phongShader.getAttributeLocation("normal");
-        
-        glEnableVertexAttribArray(posLoc);
-        glEnableVertexAttribArray(normLoc);
-        
-        glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)0);
-        glVertexAttribPointer(normLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)(3 * sizeof(float)));
-        
-        if (m_meshVBO.isIndexed()) {
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_meshVBO.getIBO());
-            glDrawElements(GL_TRIANGLES, m_meshVBO.getIndexCount(), GL_UNSIGNED_INT, 0);
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        // Choose which shader to use
+        if (m_useTriplanar && m_rockTexture != 0) {
+            SetupTriplanarUniforms();
+            
+            glBindBuffer(GL_ARRAY_BUFFER, m_meshVBO.getVBO());
+            
+            GLint posLoc = m_triplanarShader.getAttributeLocation("position");
+            GLint normLoc = m_triplanarShader.getAttributeLocation("normal");
+            
+            glEnableVertexAttribArray(posLoc);
+            glEnableVertexAttribArray(normLoc);
+            
+            glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)0);
+            glVertexAttribPointer(normLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)(3 * sizeof(float)));
+            
+            if (m_meshVBO.isIndexed()) {
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_meshVBO.getIBO());
+                glDrawElements(GL_TRIANGLES, m_meshVBO.getIndexCount(), GL_UNSIGNED_INT, 0);
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+            } else {
+                glDrawArrays(GL_TRIANGLES, 0, m_meshVBO.getVertexCount());
+            }
+            
+            glDisableVertexAttribArray(posLoc);
+            glDisableVertexAttribArray(normLoc);
+            
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            m_triplanarShader.unuse();
         } else {
-            glDrawArrays(GL_TRIANGLES, 0, m_meshVBO.getVertexCount());
+            // Use Phong shader
+            SetupShaderUniforms();
+            
+            glBindBuffer(GL_ARRAY_BUFFER, m_meshVBO.getVBO());
+            
+            GLint posLoc = m_phongShader.getAttributeLocation("position");
+            GLint normLoc = m_phongShader.getAttributeLocation("normal");
+            
+            glEnableVertexAttribArray(posLoc);
+            glEnableVertexAttribArray(normLoc);
+            
+            glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)0);
+            glVertexAttribPointer(normLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)(3 * sizeof(float)));
+            
+            if (m_meshVBO.isIndexed()) {
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_meshVBO.getIBO());
+                glDrawElements(GL_TRIANGLES, m_meshVBO.getIndexCount(), GL_UNSIGNED_INT, 0);
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+            } else {
+                glDrawArrays(GL_TRIANGLES, 0, m_meshVBO.getVertexCount());
+            }
+            
+            glDisableVertexAttribArray(posLoc);
+            glDisableVertexAttribArray(normLoc);
+            
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            m_phongShader.unuse();
         }
-        
-        glDisableVertexAttribArray(posLoc);
-        glDisableVertexAttribArray(normLoc);
-        
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
-        m_phongShader.unuse();
     } else {
         // Fixed function pipeline fallback
         m_meshVBO.render();
     }
 }
-#else
 
-void GLCanvas::RenderMesh()
-{
-    m_meshVBO.render();
-}
-
-#endif
 void GLCanvas::CalculateFrameRate()
 {
     m_frameCount++;
@@ -1206,6 +1339,57 @@ void GLCanvas::SetupShaderUniforms() {
     m_phongShader.setUniform("materialDiffuse", matDiff, 3);
     m_phongShader.setUniform("materialSpecular", matSpec, 3);
     m_phongShader.setUniform("materialShininess", 50.0f);
+}
+void GLCanvas::SetupTriplanarUniforms() {
+    if (!m_useShaders || !m_useTriplanar) return;
+    
+    m_triplanarShader.use();
+    
+    // Get matrices
+    float modelView[16], projection[16];
+    glGetFloatv(GL_MODELVIEW_MATRIX, modelView);
+    glGetFloatv(GL_PROJECTION_MATRIX, projection);
+    
+    // Calculate normal matrix
+    float normalMatrix[9] = {
+        modelView[0], modelView[1], modelView[2],
+        modelView[4], modelView[5], modelView[6],
+        modelView[8], modelView[9], modelView[10]
+    };
+    
+    // Set matrices
+    m_triplanarShader.setUniform("modelViewMatrix", modelView, 16);
+    m_triplanarShader.setUniform("projectionMatrix", projection, 16);
+    m_triplanarShader.setUniform("normalMatrix", normalMatrix, 9);
+    
+    // Light properties (same as Phong)
+    float lightPos[3] = {5.0f, 5.0f, 10.0f};
+    float lightAmb[3] = {0.2f, 0.2f, 0.2f};
+    float lightDiff[3] = {0.8f, 0.8f, 0.8f};
+    float lightSpec[3] = {1.0f, 1.0f, 1.0f};
+    
+    m_triplanarShader.setUniform("lightPosition", lightPos, 3);
+    m_triplanarShader.setUniform("lightAmbient", lightAmb, 3);
+    m_triplanarShader.setUniform("lightDiffuse", lightDiff, 3);
+    m_triplanarShader.setUniform("lightSpecular", lightSpec, 3);
+    
+    // Material properties
+    float matAmb[3] = {0.3f, 0.3f, 0.3f};
+    float matDiff[3] = {0.7f, 0.7f, 0.7f};
+    float matSpec[3] = {0.5f, 0.5f, 0.5f};
+    
+    m_triplanarShader.setUniform("materialAmbient", matAmb, 3);
+    m_triplanarShader.setUniform("materialDiffuse", matDiff, 3);
+    m_triplanarShader.setUniform("materialSpecular", matSpec, 3);
+    m_triplanarShader.setUniform("materialShininess", 50.0f);
+    
+    // Texture parameters
+    m_triplanarShader.setUniform("rockTexture", 0);  // Texture unit 0
+    m_triplanarShader.setUniform("textureScale", 0.25f);  // Adjust this to scale texture
+    
+    // Bind the rock texture to texture unit 0
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, m_rockTexture);
 }
 void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 {

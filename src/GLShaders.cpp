@@ -3,9 +3,13 @@
 #include <fstream>
 #include <string>
 #include <iostream>
+
+
 //************************************************************
 // ShaderProgram Implementation
 //************************************************************
+
+extern GLuint LoadTextureFromFile(const std::string& filename);
 
 ShaderProgram::ShaderProgram() 
     : programID(0), vertexShaderID(0), fragmentShaderID(0) {}
@@ -121,4 +125,34 @@ void ShaderProgram::setUniform(const std::string& name, int value) {
     glUniform1i(getUniformLocation(name), value);
 }
 
+bool ShaderProgram::loadTexture(const std::string& name, const std::string& filename) {
+    GLuint texID = LoadTextureFromFile(filename);
+    if (texID == 0) {
+        return false;
+    }
+    textures[name] = texID;
+    return true;
+}
 
+//bool ShaderProgram::loadTexture(const std::string& name, const std::string& filename) {
+//    // For now, we'll use a simple texture loader
+//    // You'll need a library like stb_image or wxWidgets image loading
+//    
+//    std::cout << "Loading texture: " << filename << std::endl;
+//    
+//    // Placeholder - we'll implement actual loading next
+//    GLuint texID;
+//    glGenTextures(1, &texID);
+//    textures[name] = texID;
+//    
+//    std::cout << "Texture '" << name << "' loaded with ID " << texID << std::endl;
+//    return true;
+//}
+
+void ShaderProgram::bindTexture(const std::string& name, int textureUnit) {
+    auto it = textures.find(name);
+    if (it != textures.end()) {
+        glActiveTexture(GL_TEXTURE0 + textureUnit);
+        glBindTexture(GL_TEXTURE_2D, it->second);
+    }
+}
