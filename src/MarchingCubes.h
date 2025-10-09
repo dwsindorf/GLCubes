@@ -225,11 +225,11 @@ public:
     std::vector<std::string> getObjectNames() const;
     void generateTerrainPatches(const Vector3& viewPosition, float yaw,
                                     float fovHorizontal, float nearDist, 
-                                    float farDist, float patchSize);
+                                    float farDist);
     void updateTerrainIncremental(const Vector3& currentPos, float currentYaw,
                                       const Vector3& lastPos, float lastYaw,
                                       float fovHorizontal, float nearDist,
-                                      float farDist, float patchSize);
+                                      float farDist);
     // Add to MarchingCubesScene class in MarchingCubes.h
     bool isInFrustum(const Vector3& patchCenter, float patchSize, 
                      const Vector3& cameraPos, float cameraYaw, 

@@ -3,6 +3,7 @@
 #include <cmath>
 
 //#define PRINT_STATS
+#define TEST
 // Cube constructor
 Cube::Cube(Vector3 pos, float s) : position(pos), size(s) {}
 
@@ -120,7 +121,7 @@ float noisySphere(float x, float y, float z) {
     return baseSphere + noiseValue;
 }
 
-//#define TEST
+
 float terrain3D(float x, float y, float z) {
 #ifdef TEST
 	return (1.0f - y) * 0.5f;
@@ -129,9 +130,10 @@ float terrain3D(float x, float y, float z) {
     static PerlinNoise noise2(67890);
     
     // Modulate floor height with 2D noise
-    float baseFloorHeight = 0.5f;
-    float floorNoise = noise1.octaveNoise(x * 0.1f, 0, z * 0.1f, 2, 0.5f) * 0.3f;
-    float floorHeight = baseFloorHeight + floorNoise;
+    float baseFloorHeight = 0.75f;
+    float floorNoise = fabs(noise1.octaveNoise(x * 30.0f, 0, z * 30.0f, 1, 0.5f));
+    
+    float floorHeight = baseFloorHeight + 1e-7*floorNoise;
     
     // Hard cutoff below modulated floor
     if (y < floorHeight) {
@@ -166,7 +168,7 @@ MarchingCubes::CacheStats MarchingCubes::lastCacheStats;
 std::map<int, int> LODCalculator::s_lodStats;
 float LODCalculator::s_terrainDetailScale = 1.0f;
 float LODCalculator::s_fovHorizontal = 70.0f * M_PI / 180.0f;
-float LODCalculator::s_nearDist = 3.0f;
+float LODCalculator::s_nearDist = 2.0f;
 float LODCalculator::s_farDist = 80.0f;
 
 // Add after the constructor
@@ -410,32 +412,27 @@ LODParameters LODCalculator::calculateLOD(const Vector3& objectCenter, const Vec
     LODParameters lod;
     
     if (MarchingCubes::scene_type == MarchingCubes::TERRAIN_GRID) {
-		lod.cubeSize = objectSize.x;
-
-		float distanceRatio = s_nearDist / distance;
-		float idealResolution = 64.0f * distanceRatio * s_terrainDetailScale;
-
-		// Adaptive max resolution based on distance
-		int maxResolution;
-		if (distance < 5.0f) {
-			maxResolution = 64;  // Very close only
-		} else if (distance < 10.0f) {
-			maxResolution = 32;
-		} else if (distance < 20.0f) {
-			maxResolution = 16;
+		if (distance < 10.0f) {
+			lod.cubeSize = 3.0f;
+			lod.resolution = 32;      // Near: high detail
+		} else if (distance < 25.0f) {
+			lod.cubeSize = 6.0f;
+			lod.resolution = 16;    // Mid: 4x bigger, 2x lower res = 2x cheaper
+		} else if (distance < 50.0f) {
+			lod.cubeSize = 12.0f;
+			lod.resolution = 8;     // Far: 4x bigger, 2x lower res = 2x cheaper
 		} else {
-			maxResolution = 8;   // Far distance
+			lod.cubeSize = 24.0f;
+			lod.resolution = 4; // Very far: 2x bigger, 2x lower res = same cost
 		}
 
-		lod.resolution = 1;
-		for (int r = maxResolution; r >= 1; r /= 2) {
-			if (idealResolution >= r * 0.7f) {
-				lod.resolution = r;
-				break;
-			}
-		}
-		recordLOD(lod.resolution);
+		// Allow detail scale to modulate resolution
+		lod.resolution = (int) (lod.resolution * s_terrainDetailScale);
+		lod.resolution = std::max(4, std::min(64, lod.resolution));
+
 		lod.effectiveDetail = lod.cubeSize / lod.resolution;
+
+		recordLOD(lod.resolution);
 	} else {
 		float cubeSize = 0.25f;
 		float referenceDistance = 5.0f;
@@ -602,18 +599,24 @@ std::vector<Triangle> MarchingCubesObject::generateMesh(const Vector3& viewpoint
     // Cache is invalid, regenerate mesh
     resetStats();
     auto startTime = std::chrono::high_resolution_clock::now();
+  
     
     cache.scalarField = MarchingCubes::field;
     MarchingCubes::activeCachePtr = &cache;
     MarchingCubes::currentObjectCenter = center;
 
     lod = newLod;
-            
-    float noisePadding = std::max(0.5f, 0.8f + (8.0f - lod.resolution) * 0.1f);
+    
+    float noisePadding = std::max(0.5f, lod.cubeSize * 0.15f);
+    //float noisePadding = std::max(0.5f, 0.8f + (8.0f - lod.resolution) * 0.1f);
     Vector3 paddedSize = size + Vector3(noisePadding, noisePadding, noisePadding);
     
-    Vector3 boundsMin = center - paddedSize * 0.5f;
-    Vector3 boundsMax = center + paddedSize * 0.5f;
+    // More aggressive overlap for coarse voxels
+    float overlapVoxels = 1.5f;  // 1.5 voxels of overlap
+    float overlapAmount = lod.effectiveDetail * overlapVoxels;
+
+    Vector3 boundsMin = center - paddedSize * 0.5f - Vector3(overlapAmount, 0, overlapAmount);
+    Vector3 boundsMax = center + paddedSize * 0.5f + Vector3(overlapAmount, noisePadding, overlapAmount);
     
     auto triangles = generateMeshWithSpatialCulling(boundsMin, boundsMax, lod.cubeSize, lod.resolution, MarchingCubes::isoLevel);
 
@@ -1040,43 +1043,100 @@ std::vector<std::string> MarchingCubesScene::getObjectNames() const {
 }
 void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, float yaw,
                                                 float fovHorizontal, float nearDist, 
-                                                float farDist, float patchSize) {
-    float radYaw = yaw * M_PI / 180.0f;
-    
-    int depthSteps = 20;
-    std::set<std::string> desiredPatchNames;
-    
-    // Define cross-pattern neighbors
-    int neighbors[][2] = {{0,0}, {-1,0}, {1,0}, {0,-1}, {0,1}};
-    
-    for (int d = 0; d < depthSteps; d++) {
-        float t = (float)d / (depthSteps - 1);
-        float dist = nearDist + t * (farDist - nearDist);
-        
-        float width = dist * tan(fovHorizontal / 2.0f) * 1.4f;
-        int patchesAcross = (int)ceil(2.0f * width / patchSize) + 4;
-        
-        for (int w = -patchesAcross/2; w <= patchesAcross/2; w++) {
-            // Calculate in view space
-            Vector3 viewPos(w * patchSize, 0, -dist);
-            
-            // Transform to world space - THIS MUST BE IDENTICAL IN BOTH FUNCTIONS
-            float worldX = viewPosition.x + viewPos.x * cos(radYaw) - viewPos.z * sin(radYaw);
-            float worldZ = viewPosition.z + viewPos.x * sin(radYaw) + viewPos.z * cos(radYaw);
-            
-            int gridX = (int)round(worldX / patchSize);
-            int gridZ = (int)round(worldZ / patchSize);
-            
-            // Add cross-pattern neighbors
-            for (int i = 0; i < 5; i++) {
-                int nx = gridX + neighbors[i][0];
-                int nz = gridZ + neighbors[i][1];
-                
-                std::string name = "patch_" + std::to_string(nx) + "_" + std::to_string(nz);
-                desiredPatchNames.insert(name);
-            }
-        }
-    }
+                                                float farDist) {
+	float radYaw = yaw * M_PI / 180.0f;
+	    
+	std::set<std::string> desiredPatchNames;
+	
+	struct LODRing {
+		float minDist;
+		float maxDist;
+		float patchSize;
+	};
+	
+	LODRing rings[] = {
+		{0.0f,   10.0f,  3.0f},
+		{10.0f,  25.0f,  6.0f},
+		{25.0f,  50.0f,  12.0f},
+		{50.0f,  farDist, 24.0f}
+	};
+	
+	int neighbors[][2] = {{0,0}, {-1,0}, {1,0}, {0,-1}, {0,1}};
+	
+	for (size_t ringIdx = 0; ringIdx < 4; ringIdx++) {
+		const auto& ring = rings[ringIdx];
+		
+	    int neighborPattern = (ring.patchSize <= 3.0f) ? 1 : 5;  // 1 = just center, 5 = cross
+	    
+		int depthSteps = (int)((ring.maxDist - ring.minDist) / 3.0f);
+		depthSteps = std::max(1, depthSteps);
+		
+		for (int d = 0; d < depthSteps; d++) {
+			float t = (float)d / depthSteps;
+			float dist = ring.minDist + t * (ring.maxDist - ring.minDist);
+			
+			float width = dist * tan(fovHorizontal / 2.0f) * 1.4f;
+			int patchesAcross = (int)ceil(2.0f * width / ring.patchSize) + 4;
+			
+			for (int w = -patchesAcross/2; w <= patchesAcross/2; w++) {
+				Vector3 viewPos(w * ring.patchSize, 0, -dist);
+				
+				float worldX = viewPosition.x + viewPos.x * cos(radYaw) - viewPos.z * sin(radYaw);
+				float worldZ = viewPosition.z + viewPos.x * sin(radYaw) + viewPos.z * cos(radYaw);
+				
+				int gridX = (int)round(worldX / ring.patchSize);
+				int gridZ = (int)round(worldZ / ring.patchSize);
+				
+				// Add cross-pattern neighbors
+				for (int i = 0; i < neighborPattern; i++) {
+					int nx = gridX + neighbors[i][0];
+					int nz = gridZ + neighbors[i][1];
+					
+					std::string name = "patch_" + std::to_string((int)ring.patchSize) + "_" + 
+									  std::to_string(nx) + "_" + std::to_string(nz);
+					desiredPatchNames.insert(name);
+				}
+				
+				// ONLY add transition zones for FAR blocks (12m and 24m) at their inner boundary
+				if (ring.patchSize >= 12.0f && d < 2 && ringIdx > 0) {
+					float finerSize = rings[ringIdx - 1].patchSize;
+					int ratio = (int)(ring.patchSize / finerSize);
+					
+					// Only add finer blocks at the edge, not entire coverage
+					// Just add the edge blocks that touch this coarse block
+					for (int edge = 0; edge < ratio; edge++) {
+						// Bottom edge
+						int fx0 = gridX * ratio + edge;
+						int fz0 = gridZ * ratio;
+						std::string name0 = "patch_" + std::to_string((int)finerSize) + "_" + 
+										  std::to_string(fx0) + "_" + std::to_string(fz0);
+						desiredPatchNames.insert(name0);
+						
+						// Top edge
+						int fx1 = gridX * ratio + edge;
+						int fz1 = gridZ * ratio + (ratio - 1);
+						std::string name1 = "patch_" + std::to_string((int)finerSize) + "_" + 
+										  std::to_string(fx1) + "_" + std::to_string(fz1);
+						desiredPatchNames.insert(name1);
+						
+						// Left edge
+						int fx2 = gridX * ratio;
+						int fz2 = gridZ * ratio + edge;
+						std::string name2 = "patch_" + std::to_string((int)finerSize) + "_" + 
+										  std::to_string(fx2) + "_" + std::to_string(fz2);
+						desiredPatchNames.insert(name2);
+						
+						// Right edge
+						int fx3 = gridX * ratio + (ratio - 1);
+						int fz3 = gridZ * ratio + edge;
+						std::string name3 = "patch_" + std::to_string((int)finerSize) + "_" + 
+										  std::to_string(fx3) + "_" + std::to_string(fz3);
+						desiredPatchNames.insert(name3);
+					}
+				}
+			}
+		}
+	}
     
     // Update patches (add/remove as needed)
     std::vector<std::string> currentPatchNames = getObjectNames();
@@ -1093,8 +1153,8 @@ void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, flo
     int added = 0;
     for (const std::string& name : desiredPatchNames) {
         if (currentSet.find(name) == currentSet.end()) {
-            int gridX, gridZ;
-            if (sscanf(name.c_str(), "patch_%d_%d", &gridX, &gridZ) == 2) {
+            int patchSize, gridX, gridZ;
+            if (sscanf(name.c_str(), "patch_%d_%d_%d", &patchSize, &gridX, &gridZ) == 3) {
                 Vector3 patchWorldPos(gridX * patchSize, 0, gridZ * patchSize);
                 Vector3 size(patchSize, patchSize * 0.5f, patchSize);
                 addObject(patchWorldPos, size, name);
@@ -1109,7 +1169,7 @@ void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, flo
 void MarchingCubesScene::updateTerrainIncremental(const Vector3& currentPos, float currentYaw,
                                                   const Vector3& lastPos, float lastYaw,
                                                   float fovHorizontal, float nearDist,
-                                                  float farDist, float patchSize) {
+                                                  float farDist) {
     float yawChange = abs(currentYaw - lastYaw);
     Vector3 posChange = currentPos - lastPos;
     float posDist = sqrt(posChange.x * posChange.x + posChange.z * posChange.z);
@@ -1119,6 +1179,6 @@ void MarchingCubesScene::updateTerrainIncremental(const Vector3& currentPos, flo
     }
     
     // Just regenerate - it's smart about add/remove
-    generateTerrainPatches(currentPos, currentYaw, fovHorizontal, nearDist, farDist, patchSize);
+    generateTerrainPatches(currentPos, currentYaw, fovHorizontal, nearDist, farDist);
 }
 

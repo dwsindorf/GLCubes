@@ -1074,8 +1074,7 @@ void GLCanvas::SetResolution(int resolution)
                                              m_lastTerrainPosition, m_lastTerrainYaw,
                                              LODCalculator::s_fovHorizontal,
                                              LODCalculator::s_nearDist,
-                                             LODCalculator::s_farDist,
-                                             3.0f);
+                                             LODCalculator::s_farDist);
             
             int patchCount = m_scene->getObjectNames().size();
             if (patchCount > 0) {
@@ -1249,8 +1248,7 @@ void GLCanvas::CreateCustomScene()
     m_scene->generateTerrainPatches(m_fpsPosition, m_fpsYaw,
                                     LODCalculator::s_fovHorizontal,
                                     LODCalculator::s_nearDist,
-                                    LODCalculator::s_farDist,
-                                    3.0f);
+                                    LODCalculator::s_farDist);
     
     m_lastTerrainYaw = m_fpsYaw;
     m_lastTerrainPosition = m_fpsPosition;
@@ -1489,8 +1487,7 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
                                              m_lastTerrainPosition, m_lastTerrainYaw,
                                              LODCalculator::s_fovHorizontal,
                                              LODCalculator::s_nearDist,
-                                             LODCalculator::s_farDist,
-                                             3.0f);
+                                             LODCalculator::s_farDist);
             
             int patchCount = m_scene->getObjectNames().size();
             if (patchCount > 0) {
@@ -1637,8 +1634,7 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
                                          m_lastTerrainPosition, m_lastTerrainYaw,
                                          LODCalculator::s_fovHorizontal,
                                          LODCalculator::s_nearDist,
-                                         LODCalculator::s_farDist,
-                                         3.0f);
+                                         LODCalculator::s_farDist);
         
         int patchCount = m_scene->getObjectNames().size();
         if (patchCount > 0) {
