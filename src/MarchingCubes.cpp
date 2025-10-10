@@ -112,16 +112,12 @@ float noisySphere(float x, float y, float z) {
     float baseDistance = sqrt(objX*objX + objY*objY + objZ*objZ);
     float baseSphere = radius - baseDistance;
     
-    float noiseValue = 0;
-    for(int i = 0; i < orders; i++) {
-        noiseValue += noise.noise(x * f, y * f, z * f) * a;
-        a *= adelta;
-        f *= fdelta;
-    }
+    float noiseValue=noise.octaveNoise(x, y, z, orders, fstart, fdelta, a, adelta);
     return baseSphere + noiseValue;
 }
 
-
+//#define ADD_FLOOR
+//#define TEST
 float terrain3D(float x, float y, float z) {
 #ifdef TEST
 	return (1.0f - y) * 0.5f;
@@ -130,10 +126,11 @@ float terrain3D(float x, float y, float z) {
     static PerlinNoise noise2(67890);
 #ifdef ADD_FLOOR   
     // Modulate floor height with 2D noise
-    float baseFloorHeight = 0.5f;
-    float floorNoise = fabs(noise1.octaveNoise(x * 30.0f, 0, z * 30.0f, 1, 0.5f));
+    float baseFloorHeight = 0.75f;
+    //float floorNoise = (noise1.octaveNoise(x * 30.0f, 0, z * 30.0f, 1, 0.5f));
+    float floorNoise = noise1.octaveNoise(x, y*0.1, z, 2, 10.0f,2.0,0.2f,0.5f);
     
-    float floorHeight = baseFloorHeight + 1e-7*floorNoise;
+    float floorHeight = baseFloorHeight + 1e-1*floorNoise;
     
     // Hard cutoff below modulated floor
     if (y < floorHeight) {
@@ -143,10 +140,10 @@ float terrain3D(float x, float y, float z) {
     float scale1 = 0.3f;
     float scale2 = 0.8f;
      
-    float terrain = noise1.octaveNoise(x * scale1, y * scale1 * 0.2f, z * scale1, 2, 0.5f) * 2.0f;
-    float caves = noise2.octaveNoise(x * scale2, y * scale2, z * scale2, 4, 0.3f) * 1.0f;
-    
-    float density = 0.5*terrain + caves;
+    float terrain = noise1.octaveNoise(x, y * 0.2f, z, 2, scale1,2.0f,1.0f,0.5f);
+    float caves = noise2.octaveNoise(x, y, z, 4, scale2,2.0,1.0,0.3f);
+
+    float density = terrain + caves;
     density += (1.0f - y) * 0.5f;
     
     return density;

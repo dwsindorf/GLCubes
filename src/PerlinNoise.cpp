@@ -64,18 +64,30 @@ float PerlinNoise::noise(float x, float y, float z) const {
                                    grad(p[BB+1], x-1, y-1, z-1))));
 }
 
+
+float PerlinNoise::octaveNoise(float x, float y, float z, int orders, float fstart, float fdelta,float astart, float adelta) const {
+
+    float freq = fstart;
+    float ampl = astart;
+
+    float noiseValue = 0;
+    float maxValue = 0;
+	for(int i = 0; i < orders; i++) {
+		noiseValue += noise(x * freq, y * freq, z * freq) * ampl;
+		maxValue+=ampl;
+		ampl *= adelta;
+		freq *= fdelta;
+	}    
+    return noiseValue/maxValue;
+}
+
 float PerlinNoise::octaveNoise(float x, float y, float z, int octaves, float persistence) const {
     float total = 0;
     float frequency = 1;
     float amplitude = 1;
     float maxValue = 0;
     
-    for (int i = 0; i < octaves; i++) {
-        total += noise(x * frequency, y * frequency, z * frequency) * amplitude;
-        maxValue += amplitude;
-        amplitude *= persistence;
-        frequency *= 2;
-    }
+    total=octaveNoise(x,y,z,octaves,1.0f,2.0f,1.0f,persistence);
     
-    return total / maxValue;
+    return total;// / maxValue;
 }
