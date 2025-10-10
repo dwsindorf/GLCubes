@@ -3,7 +3,7 @@
 #include <cmath>
 
 //#define PRINT_STATS
-#define TEST
+//#define TEST
 // Cube constructor
 Cube::Cube(Vector3 pos, float s) : position(pos), size(s) {}
 
@@ -128,9 +128,9 @@ float terrain3D(float x, float y, float z) {
 #else
     static PerlinNoise noise1(12345);
     static PerlinNoise noise2(67890);
-    
+#ifdef ADD_FLOOR   
     // Modulate floor height with 2D noise
-    float baseFloorHeight = 0.75f;
+    float baseFloorHeight = 0.5f;
     float floorNoise = fabs(noise1.octaveNoise(x * 30.0f, 0, z * 30.0f, 1, 0.5f));
     
     float floorHeight = baseFloorHeight + 1e-7*floorNoise;
@@ -139,7 +139,7 @@ float terrain3D(float x, float y, float z) {
     if (y < floorHeight) {
         return 1.0f;
     }
-    
+#endif   
     float scale1 = 0.3f;
     float scale2 = 0.8f;
      
@@ -412,7 +412,11 @@ LODParameters LODCalculator::calculateLOD(const Vector3& objectCenter, const Vec
     LODParameters lod;
     
     if (MarchingCubes::scene_type == MarchingCubes::TERRAIN_GRID) {
-		if (distance < 10.0f) {
+		if (distance < 3.0f) {
+			lod.cubeSize = 2.5f;
+			lod.resolution = 64;      // Near: high detail
+		}
+		else if (distance < 10.0f) {
 			lod.cubeSize = 3.0f;
 			lod.resolution = 32;      // Near: high detail
 		} else if (distance < 25.0f) {

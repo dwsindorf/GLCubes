@@ -34,6 +34,7 @@ using namespace std;
 #endif
 
 #define USE_SHADERS
+static std::string texname="rock";
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -669,7 +670,7 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     ShaderProgram m_phongShader;
     m_useShaders = false;
     m_useTriplanar = true;
-    m_rockTexture = 0;
+    m_texture = 0;
 }
 
 GLCanvas::~GLCanvas()
@@ -712,19 +713,22 @@ void GLCanvas::InitGL()
 	    std::cout << "Triplanar shaders loaded!" << std::endl;
 	    
 	    // Try to load rock texture from file
-	    m_rockTexture = LoadTextureFromFile("textures/rock.jpg");
-	    if (m_rockTexture == 0) {
-	        m_rockTexture = LoadTextureFromFile("textures/rock.png");
+	    m_texture = LoadTextureFromFile("textures/"+texname+".jpg");
+	    if (m_texture == 0) {
+	        m_texture = LoadTextureFromFile("textures/"+texname+".png");
+	    }
+	    if (m_texture == 0) {
+	        m_texture = LoadTextureFromFile("textures/"+texname+".bmp");
 	    }
 	    
 	    // If file loading failed, generate procedural texture
-	    if (m_rockTexture == 0) {
-	        std::cout << "Generating procedural rock texture..." << std::endl;
-	        m_rockTexture = GenerateProceduralRockTexture(256);
+	    if (m_texture == 0) {
+	        std::cout << "Generating procedural texture..." << std::endl;
+	        m_texture = GenerateProceduralRockTexture(256);
 	    }
 	    
-	    if (m_rockTexture != 0) {
-	        std::cout << "Rock texture ready (ID: " << m_rockTexture << ")" << std::endl;
+	    if (m_texture != 0) {
+	        std::cout << "Rock texture ready (ID: " << m_texture << ")" << std::endl;
 	        m_useTriplanar = true;  // Enable triplanar by default
 	    }
 	} else {
@@ -913,7 +917,7 @@ void GLCanvas::RenderMesh()
     
     if (m_useShaders) {
         // Choose which shader to use
-        if (m_useTriplanar && m_rockTexture != 0) {
+        if (m_useTriplanar && m_texture != 0) {
             SetupTriplanarUniforms();
             
             glBindBuffer(GL_ARRAY_BUFFER, m_meshVBO.getVBO());
@@ -1319,8 +1323,8 @@ void GLCanvas::SetupShaderUniforms() {
     
     // Light properties (in eye space)
     float lightPos[3] = {5.0f, 5.0f, 10.0f};
-    float lightAmb[3] = {0.2f, 0.2f, 0.2f};
-    float lightDiff[3] = {0.8f, 0.8f, 0.8f};
+    float lightAmb[3] = {0.08f, 0.08f, 0.08f};  // Very dark shadows
+    float lightDiff[3] = {1.5f, 1.5f, 1.5f};     // Bright highlights
     float lightSpec[3] = {1.0f, 1.0f, 1.0f};
     
     m_phongShader.setUniform("lightPosition", lightPos, 3);
@@ -1362,8 +1366,8 @@ void GLCanvas::SetupTriplanarUniforms() {
     
     // Light properties (same as Phong)
     float lightPos[3] = {5.0f, 5.0f, 10.0f};
-    float lightAmb[3] = {0.2f, 0.2f, 0.2f};
-    float lightDiff[3] = {0.8f, 0.8f, 0.8f};
+    float lightAmb[3] = {0.1f, 0.1f, 0.1f};
+    float lightDiff[3] = {1.8f, 1.8f, 1.8f};
     float lightSpec[3] = {1.0f, 1.0f, 1.0f};
     
     m_triplanarShader.setUniform("lightPosition", lightPos, 3);
@@ -1383,11 +1387,14 @@ void GLCanvas::SetupTriplanarUniforms() {
     
     // Texture parameters
     m_triplanarShader.setUniform("rockTexture", 0);  // Texture unit 0
-    m_triplanarShader.setUniform("textureScale", 0.25f);  // Adjust this to scale texture
+    m_triplanarShader.setUniform("textureScale", 0.5f);  // Adjust this to scale texture
+     
+    // Bump mapping parameters (add these)
+    m_triplanarShader.setUniform("bumpScale", 0.3f);
     
     // Bind the rock texture to texture unit 0
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, m_rockTexture);
+    glBindTexture(GL_TEXTURE_2D, m_texture);
 }
 void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 {

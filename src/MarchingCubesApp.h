@@ -252,7 +252,7 @@ class GLCanvas : public wxGLCanvas
     bool m_useShaders;
 
     bool m_useTriplanar;
-    GLuint m_rockTexture;
+    GLuint m_texture;
     ShaderProgram m_triplanarShader; 
 
      // MarchingCubes scene
