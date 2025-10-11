@@ -16,7 +16,6 @@ public:
     PerlinNoise();
     PerlinNoise(unsigned int seed);
     float noise(float x, float y, float z) const;
-    float octaveNoise(float x, float y, float z, int octaves, float persistence) const;
     float octaveNoise(float x, float y, float z, int orders, float fstart, float fdelta,float astart, float adelta) const;
 
 };

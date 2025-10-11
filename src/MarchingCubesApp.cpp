@@ -734,6 +734,11 @@ void GLCanvas::InitGL()
 	} else {
 	    std::cout << "Triplanar shaders failed to load" << std::endl;
 	}
+	if (m_unlitShader.loadFromFiles("shaders/unlit.vert", "shaders/unlit.frag")) {
+	    std::cout << "Unlit shader loaded!" << std::endl;
+	} else {
+	    std::cout << "Unlit shader failed to load" << std::endl;
+	}
 	glClearColor(0.4f, 0.5f, 0.7f, 1.0f);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -916,65 +921,55 @@ void GLCanvas::RenderMesh()
     if (m_meshVBO.getVBO() == 0) return;
     
     if (m_useShaders) {
-        // Choose which shader to use
-        if (m_useTriplanar && m_texture != 0) {
+        ShaderProgram* activeShader = nullptr;
+        
+        // Choose shader based on lighting state
+        if (!m_lighting) {
+            // Lighting disabled - use unlit shader
+            SetupUnlitUniforms();
+            activeShader = &m_unlitShader;
+        } else if (m_useTriplanar && m_texture != 0) {
+            // Lighting enabled - use triplanar
             SetupTriplanarUniforms();
-            
-            glBindBuffer(GL_ARRAY_BUFFER, m_meshVBO.getVBO());
-            
-            GLint posLoc = m_triplanarShader.getAttributeLocation("position");
-            GLint normLoc = m_triplanarShader.getAttributeLocation("normal");
-            
-            glEnableVertexAttribArray(posLoc);
-            glEnableVertexAttribArray(normLoc);
-            
-            glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)0);
-            glVertexAttribPointer(normLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)(3 * sizeof(float)));
-            
-            if (m_meshVBO.isIndexed()) {
-                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_meshVBO.getIBO());
-                glDrawElements(GL_TRIANGLES, m_meshVBO.getIndexCount(), GL_UNSIGNED_INT, 0);
-                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-            } else {
-                glDrawArrays(GL_TRIANGLES, 0, m_meshVBO.getVertexCount());
-            }
-            
-            glDisableVertexAttribArray(posLoc);
-            glDisableVertexAttribArray(normLoc);
-            
-            glBindBuffer(GL_ARRAY_BUFFER, 0);
-            m_triplanarShader.unuse();
+            activeShader = &m_triplanarShader;
         } else {
-            // Use Phong shader
+            // Lighting enabled - use phong
             SetupShaderUniforms();
-            
-            glBindBuffer(GL_ARRAY_BUFFER, m_meshVBO.getVBO());
-            
-            GLint posLoc = m_phongShader.getAttributeLocation("position");
-            GLint normLoc = m_phongShader.getAttributeLocation("normal");
-            
-            glEnableVertexAttribArray(posLoc);
-            glEnableVertexAttribArray(normLoc);
-            
-            glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)0);
-            glVertexAttribPointer(normLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)(3 * sizeof(float)));
-            
-            if (m_meshVBO.isIndexed()) {
-                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_meshVBO.getIBO());
-                glDrawElements(GL_TRIANGLES, m_meshVBO.getIndexCount(), GL_UNSIGNED_INT, 0);
-                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-            } else {
-                glDrawArrays(GL_TRIANGLES, 0, m_meshVBO.getVertexCount());
-            }
-            
-            glDisableVertexAttribArray(posLoc);
-            glDisableVertexAttribArray(normLoc);
-            
-            glBindBuffer(GL_ARRAY_BUFFER, 0);
-            m_phongShader.unuse();
+            activeShader = &m_phongShader;
         }
+        
+        // Render with chosen shader
+        glBindBuffer(GL_ARRAY_BUFFER, m_meshVBO.getVBO());
+        
+        GLint posLoc = activeShader->getAttributeLocation("position");
+        GLint normLoc = activeShader->getAttributeLocation("normal");
+        
+        glEnableVertexAttribArray(posLoc);
+        if (normLoc >= 0) {
+            glEnableVertexAttribArray(normLoc);
+        }
+        
+        glVertexAttribPointer(posLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)0);
+        if (normLoc >= 0) {
+            glVertexAttribPointer(normLoc, 3, GL_FLOAT, GL_FALSE, sizeof(GLVertex), (void*)(3 * sizeof(float)));
+        }
+        
+        if (m_meshVBO.isIndexed()) {
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_meshVBO.getIBO());
+            glDrawElements(GL_TRIANGLES, m_meshVBO.getIndexCount(), GL_UNSIGNED_INT, 0);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        } else {
+            glDrawArrays(GL_TRIANGLES, 0, m_meshVBO.getVertexCount());
+        }
+        
+        glDisableVertexAttribArray(posLoc);
+        if (normLoc >= 0) {
+            glDisableVertexAttribArray(normLoc);
+        }
+        
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        activeShader->unuse();
     } else {
-        // Fixed function pipeline fallback
         m_meshVBO.render();
     }
 }
@@ -1298,6 +1293,22 @@ void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) 
     }
 }
 
+void GLCanvas::SetupUnlitUniforms() {
+    m_unlitShader.use();
+    
+    float modelView[16], projection[16];
+    glGetFloatv(GL_MODELVIEW_MATRIX, modelView);
+    glGetFloatv(GL_PROJECTION_MATRIX, projection);
+    
+    m_unlitShader.setUniform("modelViewMatrix", modelView, 16);
+    m_unlitShader.setUniform("projectionMatrix", projection, 16);
+    m_unlitShader.setUniform("rockTexture", 0);
+    m_unlitShader.setUniform("textureScale", 0.5f);
+    
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, m_texture);
+}
+
 void GLCanvas::SetupShaderUniforms() {
     if (!m_useShaders) return;
     
@@ -1366,8 +1377,8 @@ void GLCanvas::SetupTriplanarUniforms() {
     
     // Light properties (same as Phong)
     float lightPos[3] = {5.0f, 5.0f, 10.0f};
-    float lightAmb[3] = {0.1f, 0.1f, 0.1f};
-    float lightDiff[3] = {1.8f, 1.8f, 1.8f};
+    float lightAmb[3] = {0.7f, 0.7f, 0.7f};
+    float lightDiff[3] = {1.6f, 1.6f, 1.6f};
     float lightSpec[3] = {1.0f, 1.0f, 1.0f};
     
     m_triplanarShader.setUniform("lightPosition", lightPos, 3);
@@ -1377,7 +1388,7 @@ void GLCanvas::SetupTriplanarUniforms() {
     
     // Material properties
     float matAmb[3] = {0.3f, 0.3f, 0.3f};
-    float matDiff[3] = {0.7f, 0.7f, 0.7f};
+    float matDiff[3] = {0.8f, 0.8f, 0.8f};
     float matSpec[3] = {0.5f, 0.5f, 0.5f};
     
     m_triplanarShader.setUniform("materialAmbient", matAmb, 3);
@@ -1391,6 +1402,10 @@ void GLCanvas::SetupTriplanarUniforms() {
      
     // Bump mapping parameters (add these)
     m_triplanarShader.setUniform("bumpScale", 0.3f);
+   
+    Vector3 camPos = getOpenGLCameraPosition();
+    float camPosArray[3] = {camPos.x, camPos.y, camPos.z};
+    m_triplanarShader.setUniform("cameraPosition", camPosArray, 3);
     
     // Bind the rock texture to texture unit 0
     glActiveTexture(GL_TEXTURE0);

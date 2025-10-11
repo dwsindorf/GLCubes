@@ -1098,43 +1098,6 @@ void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, flo
 					desiredPatchNames.insert(name);
 				}
 				
-				// ONLY add transition zones for FAR blocks (12m and 24m) at their inner boundary
-				if (ring.patchSize >= 12.0f && d < 2 && ringIdx > 0) {
-					float finerSize = rings[ringIdx - 1].patchSize;
-					int ratio = (int)(ring.patchSize / finerSize);
-					
-					// Only add finer blocks at the edge, not entire coverage
-					// Just add the edge blocks that touch this coarse block
-					for (int edge = 0; edge < ratio; edge++) {
-						// Bottom edge
-						int fx0 = gridX * ratio + edge;
-						int fz0 = gridZ * ratio;
-						std::string name0 = "patch_" + std::to_string((int)finerSize) + "_" + 
-										  std::to_string(fx0) + "_" + std::to_string(fz0);
-						desiredPatchNames.insert(name0);
-						
-						// Top edge
-						int fx1 = gridX * ratio + edge;
-						int fz1 = gridZ * ratio + (ratio - 1);
-						std::string name1 = "patch_" + std::to_string((int)finerSize) + "_" + 
-										  std::to_string(fx1) + "_" + std::to_string(fz1);
-						desiredPatchNames.insert(name1);
-						
-						// Left edge
-						int fx2 = gridX * ratio;
-						int fz2 = gridZ * ratio + edge;
-						std::string name2 = "patch_" + std::to_string((int)finerSize) + "_" + 
-										  std::to_string(fx2) + "_" + std::to_string(fz2);
-						desiredPatchNames.insert(name2);
-						
-						// Right edge
-						int fx3 = gridX * ratio + (ratio - 1);
-						int fz3 = gridZ * ratio + edge;
-						std::string name3 = "patch_" + std::to_string((int)finerSize) + "_" + 
-										  std::to_string(fx3) + "_" + std::to_string(fz3);
-						desiredPatchNames.insert(name3);
-					}
-				}
 			}
 		}
 	}

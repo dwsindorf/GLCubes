@@ -248,12 +248,13 @@ class GLCanvas : public wxGLCanvas
     Vector3 m_objectCenter;
     Vector3 m_objectSize;
 
-    ShaderProgram m_phongShader;
-    bool m_useShaders;
+     bool m_useShaders;
 
     bool m_useTriplanar;
     GLuint m_texture;
+    ShaderProgram m_phongShader;
     ShaderProgram m_triplanarShader; 
+    ShaderProgram m_unlitShader;
 
      // MarchingCubes scene
     std::unique_ptr<MarchingCubesScene> m_scene;
@@ -270,6 +271,7 @@ class GLCanvas : public wxGLCanvas
     Vector3 getOpenGLCameraPosition();
     void SetupShaderUniforms();
     void SetupTriplanarUniforms(); 
+    void SetupUnlitUniforms();
     
     
 public:

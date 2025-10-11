@@ -51,6 +51,7 @@ public:
 
 typedef std::function<float(float, float, float)> SurfaceFunction;
 
+
 class MarchingCubes {
 protected:
     static const int edgeTable[256];
@@ -59,7 +60,6 @@ protected:
     Vector3 interpolateVertex(const Vector3& p1, const Vector3& p2, float val1, float val2, float isolevel);
     void addTriangle(const Vector3& v1, const Vector3& v2, const Vector3& v3, std::vector<Triangle>& triangles);
     void generateTrianglesForCube(int cubeIndex, const Vector3 vertList[12], std::vector<Triangle>& triangles);
-
 public:
  
     struct CacheStats {
@@ -230,10 +230,7 @@ public:
                                       const Vector3& lastPos, float lastYaw,
                                       float fovHorizontal, float nearDist,
                                       float farDist);
-    // Add to MarchingCubesScene class in MarchingCubes.h
-    bool isInFrustum(const Vector3& patchCenter, float patchSize, 
-                     const Vector3& cameraPos, float cameraYaw, 
-                     float fovHorizontal);
+
 };
 
 #endif

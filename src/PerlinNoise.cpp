@@ -80,14 +80,3 @@ float PerlinNoise::octaveNoise(float x, float y, float z, int orders, float fsta
 	}    
     return noiseValue/maxValue;
 }
-
-float PerlinNoise::octaveNoise(float x, float y, float z, int octaves, float persistence) const {
-    float total = 0;
-    float frequency = 1;
-    float amplitude = 1;
-    float maxValue = 0;
-    
-    total=octaveNoise(x,y,z,octaves,1.0f,2.0f,1.0f,persistence);
-    
-    return total;// / maxValue;
-}
