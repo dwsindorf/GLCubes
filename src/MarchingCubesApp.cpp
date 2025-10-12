@@ -1068,6 +1068,7 @@ void GLCanvas::SetResolution(int resolution)
         
         if (m_cameraMode == FPS && m_scene) {
             LODCalculator::resetStats();
+            MarchingCubes::generationStats.reset();
             
             m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw,
                                              m_lastTerrainPosition, m_lastTerrainYaw,
@@ -1081,6 +1082,7 @@ void GLCanvas::SetResolution(int resolution)
                 ConvertMarchingCubesTriangles(mcTriangles);
                 MakeDisplayList();
                 LODCalculator::printStats(patchCount);
+                MarchingCubes::generationStats.print();
             }
             
             Refresh();
@@ -1132,37 +1134,43 @@ void GLCanvas::RebuildScene()
 {
     auto startTime = std::chrono::high_resolution_clock::now();
     
-	if (m_type == MarchingCubes::TERRAIN_GRID && MarchingCubes::field_type == MarchingCubes::TERRAIN) {
-		std::cout<<"MODE=FPS"<<std::endl;
-		m_cameraMode = FPS;
-	} else {
-		std::cout<<"MODE=ORBITAL"<<std::endl;
-		m_cameraMode = ORBITAL;
-	}
+    if (m_type == MarchingCubes::TERRAIN_GRID && MarchingCubes::field_type == MarchingCubes::TERRAIN) {
+        std::cout<<"MODE=FPS"<<std::endl;
+        m_cameraMode = FPS;
+    } else {
+        std::cout<<"MODE=ORBITAL"<<std::endl;
+        m_cameraMode = ORBITAL;
+    }
         
     switch(m_type) {
         case MarchingCubes::SINGLE_OBJECT:
-        	std::cout<<"Single Object"<<std::endl;
+            std::cout<<"Single Object"<<std::endl;
             CreateSingleObjectScene();
             break;
         case MarchingCubes::MULTIPLE_OBJECTS:
-        	std::cout<<"Multiple Objects"<<std::endl;
+            std::cout<<"Multiple Objects"<<std::endl;
             CreateMultiObjectScene();
             break;
         case MarchingCubes::TERRAIN_GRID:
-        	if(MarchingCubes::field_type==MarchingCubes::TERRAIN)
-            	CreateCustomScene();
-        	else
-        		CreateGridScene();
+            if(MarchingCubes::field_type==MarchingCubes::TERRAIN)
+                CreateCustomScene();
+            else
+                CreateGridScene();
             break;
     }
+    
+    auto beforeVBO = std::chrono::high_resolution_clock::now();
     GenerateMarchingCubesMesh();
     auto endTime = std::chrono::high_resolution_clock::now();
+    
+    auto vboDuration = std::chrono::duration_cast<std::chrono::microseconds>(endTime - beforeVBO);
     auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime);
+    
+    // Note: CreateCustomScene already printed patch+mesh timing, just add VBO time
+    std::cout << "VBO upload:       " << (vboDuration.count() / 1000.0) << " ms" << std::endl;
      
     updatePerformanceDisplay(duration.count(), m_marchingCubesMesh.size());
 }
-
 void GLCanvas::CreateSingleObjectScene()
 {
 	m_cameraMode = ORBITAL;
@@ -1242,20 +1250,35 @@ void GLCanvas::CreateCustomScene()
     m_scene.reset(new MarchingCubesScene());
     m_scene->setViewpoint(m_fpsPosition);
     
-    LODCalculator::resetStats();
+    // Stage 1: Patch generation
+    auto t1 = std::chrono::high_resolution_clock::now();
     
+    LODCalculator::resetStats();
+    MarchingCubes::generationStats.reset();
     m_scene->generateTerrainPatches(m_fpsPosition, m_fpsYaw,
                                     LODCalculator::s_fovHorizontal,
                                     LODCalculator::s_nearDist,
                                     LODCalculator::s_farDist);
     
+    auto t2 = std::chrono::high_resolution_clock::now();
+    double patchTime = std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count() / 1e6;
+    
     m_lastTerrainYaw = m_fpsYaw;
     m_lastTerrainPosition = m_fpsPosition;
     
+    // Stage 2: Mesh generation
     auto mcTriangles = m_scene->generateScene(false);
     ConvertMarchingCubesTriangles(mcTriangles);
     
+    auto t3 = std::chrono::high_resolution_clock::now();
+    double meshTime = std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count() / 1e6;
+    
+    // Stage 3: VBO upload happens in GenerateMarchingCubesMesh/MakeDisplayList
+    // We'll time it in RebuildScene instead
+    
+    PrintSceneTiming("Initial Scene Generation", patchTime, meshTime, 0);
     LODCalculator::printStats(m_scene->objects.size());
+    MarchingCubes::generationStats.print();
     
     cout << "Terrain grid: " << m_marchingCubesMesh.size() << " triangles" << endl;
 }
@@ -1411,6 +1434,20 @@ void GLCanvas::SetupTriplanarUniforms() {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_texture);
 }
+void GLCanvas::PrintSceneTiming(const std::string& context, 
+                               double patchTime, double meshTime, double vboTime) {
+    double total = patchTime + meshTime + vboTime;
+    
+    std::cout << "\n=== " << context << " ===" << std::endl;
+    std::cout << "Patch add/remove: " << (patchTime * 1000) << " ms (" 
+              << (patchTime/total*100) << "%)" << std::endl;
+    std::cout << "Mesh generation:  " << (meshTime * 1000) << " ms (" 
+              << (meshTime/total*100) << "%)" << std::endl;
+    std::cout << "VBO upload:       " << (vboTime * 1000) << " ms (" 
+              << (vboTime/total*100) << "%)" << std::endl;
+    std::cout << "TOTAL:            " << (total * 1000) << " ms" << std::endl;
+}
+
 void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 {
     wxPaintDC dc(this);
@@ -1501,37 +1538,52 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
         ReleaseMouse();
         
         if (m_type == MarchingCubes::TERRAIN_GRID && m_cameraMode == FPS) {
-            auto totalStart = std::chrono::high_resolution_clock::now();
+            auto t1 = std::chrono::high_resolution_clock::now();
             
             LODCalculator::resetStats();
+            MarchingCubes::generationStats.reset();
             
+            // Stage 1: Patch management
             m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw,
                                              m_lastTerrainPosition, m_lastTerrainYaw,
                                              LODCalculator::s_fovHorizontal,
                                              LODCalculator::s_nearDist,
                                              LODCalculator::s_farDist);
             
+            auto t2 = std::chrono::high_resolution_clock::now();
+            double patchTime = std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count() / 1e6;
+            
+            // Stage 2: Mesh generation
             int patchCount = m_scene->getObjectNames().size();
             if (patchCount > 0) {
                 auto mcTriangles = m_scene->generateScene(false);
                 ConvertMarchingCubesTriangles(mcTriangles);
+                
+                auto t3 = std::chrono::high_resolution_clock::now();
+                double meshTime = std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count() / 1e6;
+                
+                // Stage 3: VBO upload
                 MakeDisplayList();
                 
+                auto t4 = std::chrono::high_resolution_clock::now();
+                double vboTime = std::chrono::duration_cast<std::chrono::microseconds>(t4 - t3).count() / 1e6;
+                
+                PrintSceneTiming("Mouse Rotation", patchTime, meshTime, vboTime);
                 LODCalculator::printStats(patchCount);
+                MarchingCubes::generationStats.print();
             }
             
             m_lastTerrainYaw = m_fpsYaw;
             m_lastTerrainPosition = m_fpsPosition;
             
             auto endTime = std::chrono::high_resolution_clock::now();
-            auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - totalStart);
+            auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - t1);
             updatePerformanceDisplay(duration.count(), m_marchingCubesMesh.size());
         }
         
         Refresh();
     }
 }
-
 void GLCanvas::OnMouseMove(wxMouseEvent& event)
 {
     if (m_dragging)
@@ -1648,32 +1700,46 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
         
         Vector3 posChange = m_fpsPosition - m_lastTerrainPosition;
         
-        auto totalStart = std::chrono::high_resolution_clock::now();  // <-- ADD THIS
-        
-        LODCalculator::resetStats();
-        
-        m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw,
-                                         m_lastTerrainPosition, m_lastTerrainYaw,
-                                         LODCalculator::s_fovHorizontal,
-                                         LODCalculator::s_nearDist,
-                                         LODCalculator::s_farDist);
-        
-        int patchCount = m_scene->getObjectNames().size();
-        if (patchCount > 0) {
-            auto mcTriangles = m_scene->generateScene(false);
-            ConvertMarchingCubesTriangles(mcTriangles);
-            MakeDisplayList();
-            LODCalculator::printStats(patchCount);
-        }
-        
-        m_lastTerrainPosition = m_fpsPosition;
-        
-        auto endTime = std::chrono::high_resolution_clock::now();  // <-- ADD THIS
-        auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - totalStart);  // <-- ADD THIS
-        updatePerformanceDisplay(duration.count(), m_marchingCubesMesh.size());  // <-- ADD THIS
-        
-        m_scene->setViewpoint(m_fpsPosition);
-        Refresh();
+        auto t1 = std::chrono::high_resolution_clock::now();
+                
+		LODCalculator::resetStats();
+		MarchingCubes::generationStats.reset();
+		
+		m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw,
+										 m_lastTerrainPosition, m_lastTerrainYaw,
+										 LODCalculator::s_fovHorizontal,
+										 LODCalculator::s_nearDist,
+										 LODCalculator::s_farDist);
+		
+		auto t2 = std::chrono::high_resolution_clock::now();
+		double patchTime = std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count() / 1e6;
+		
+		int patchCount = m_scene->getObjectNames().size();
+		if (patchCount > 0) {
+			auto mcTriangles = m_scene->generateScene(false);
+			ConvertMarchingCubesTriangles(mcTriangles);
+			
+			auto t3 = std::chrono::high_resolution_clock::now();
+			double meshTime = std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count() / 1e6;
+			
+			MakeDisplayList();
+			
+			auto t4 = std::chrono::high_resolution_clock::now();
+			double vboTime = std::chrono::duration_cast<std::chrono::microseconds>(t4 - t3).count() / 1e6;
+			
+			PrintSceneTiming("Keyboard Movement", patchTime, meshTime, vboTime);
+			LODCalculator::printStats(patchCount);
+			MarchingCubes::generationStats.print();
+		}
+		
+		m_lastTerrainPosition = m_fpsPosition;
+		
+		auto totalEnd = std::chrono::high_resolution_clock::now();
+		auto totalDuration = std::chrono::duration_cast<std::chrono::microseconds>(totalEnd - t1);
+		updatePerformanceDisplay(totalDuration.count() / 1000.0, m_marchingCubesMesh.size());
+		
+		m_scene->setViewpoint(m_fpsPosition);
+		Refresh();
     }
 }
 

@@ -272,7 +272,7 @@ class GLCanvas : public wxGLCanvas
     void SetupShaderUniforms();
     void SetupTriplanarUniforms(); 
     void SetupUnlitUniforms();
-    
+    void PrintSceneTiming(const std::string& context, double patchTime, double meshTime, double vboTime);    
     
 public:
     int m_timerInterval;

@@ -1,8 +1,10 @@
 #include "MarchingCubes.h"
 #include <fstream>
 #include <cmath>
+#include <atomic>
 
-//#define PRINT_STATS
+//#define PRINT_LOD_STATS
+//#define USE_CACHE  // Enable to use cache (currently slower than direct calls)
 //#define TEST
 // Cube constructor
 Cube::Cube(Vector3 pos, float s) : position(pos), size(s) {}
@@ -160,6 +162,8 @@ Vector3 MarchingCubes::currentObjectCenter;
 bool MarchingCubes::useSmoothedNormals = false;
 float MarchingCubes::baseResolution = 8.0f;
 float MarchingCubes::isoLevel = 0.0f;
+GenerationStats MarchingCubes::generationStats;
+
 MarchingCubes::CacheStats MarchingCubes::lastCacheStats;
 
 std::map<int, int> LODCalculator::s_lodStats;
@@ -171,7 +175,7 @@ float LODCalculator::s_farDist = 80.0f;
 // Add after the constructor
 MarchingCubesObject::~MarchingCubesObject() {
     // Cache is automatically cleaned up, but we can track it
-    #ifdef PRINT_STATS
+    #ifdef DEBUG_MEMORY
     std::cout << "Deleting patch '" << name << "' with " 
               << cache.getCacheSize() << " cache entries" << std::endl;
     #endif
@@ -285,46 +289,98 @@ std::vector<Triangle> MarchingCubes::generateMesh(
         {0,4}, {1,5}, {2,6}, {3,7}
     };
     
-    // Get the scalar field function
     SurfaceFunction fieldFunc = MarchingCubes::field;
-    
-    // Reset aggregate stats for this mesh generation
     CacheStats meshStats;
-     
+    
+    // Stage 1: Corner evaluation
+    auto t1 = std::chrono::high_resolution_clock::now();
+    
+    int totalCubes = resolutionX * resolutionY * resolutionZ;
+    std::vector<float> allCornerValues(totalCubes * 8);
+    
 #pragma omp parallel
     {
-        std::vector<Triangle> localTriangles;
-        
-        // Each thread gets its own cache to avoid contention
+#ifdef USE_CACHE
         FastVertexCache threadCache;
         threadCache.scalarField = fieldFunc;
         
         SurfaceFunction surface = [&threadCache](float x, float y, float z) -> float {
             return threadCache.getValue(x, y, z);
         };
+#else
+        // Direct function call - no cache
+        SurfaceFunction surface = fieldFunc;
+#endif
         
         #pragma omp for collapse(3) schedule(dynamic, 2)
         for (int x = 0; x < resolutionX; x++) {
             for (int y = 0; y < resolutionY; y++) {
                 for (int z = 0; z < resolutionZ; z++) {
-                    Vector3 cubeVertices[8];
-                    float cubeValues[8];
+                    int cubeIdx = (x * resolutionY * resolutionZ) + (y * resolutionZ) + z;
                     
                     float px = minX + x * stepX;
                     float py = minY + y * stepY;
                     float pz = minZ + z * stepZ;
                     
-                    cubeVertices[0] = Vector3(px, py, pz);
-                    cubeVertices[1] = Vector3(px + stepX, py, pz);
-                    cubeVertices[2] = Vector3(px + stepX, py + stepY, pz);
-                    cubeVertices[3] = Vector3(px, py + stepY, pz);
-                    cubeVertices[4] = Vector3(px, py, pz + stepZ);
-                    cubeVertices[5] = Vector3(px + stepX, py, pz + stepZ);
-                    cubeVertices[6] = Vector3(px + stepX, py + stepY, pz + stepZ);
-                    cubeVertices[7] = Vector3(px, py + stepY, pz + stepZ);
-     
+                    Vector3 corners[8] = {
+                        Vector3(px, py, pz),
+                        Vector3(px + stepX, py, pz),
+                        Vector3(px + stepX, py + stepY, pz),
+                        Vector3(px, py + stepY, pz),
+                        Vector3(px, py, pz + stepZ),
+                        Vector3(px + stepX, py, pz + stepZ),
+                        Vector3(px + stepX, py + stepY, pz + stepZ),
+                        Vector3(px, py + stepY, pz + stepZ)
+                    };
+                    
                     for (int i = 0; i < 8; i++) {
-                        cubeValues[i] = surface(cubeVertices[i].x, cubeVertices[i].y, cubeVertices[i].z);
+                        allCornerValues[cubeIdx * 8 + i] = surface(corners[i].x, corners[i].y, corners[i].z);
+                    }
+                }
+            }
+        }
+        
+#ifdef USE_CACHE
+        #pragma omp critical
+        {
+            meshStats.totalHits += threadCache.hits;
+            meshStats.totalMisses += threadCache.misses;
+            meshStats.totalCacheEntries += threadCache.getCacheSize();
+        }
+#endif
+    }
+    
+    auto t2 = std::chrono::high_resolution_clock::now();
+    
+    // Stage 2: Marching cubes processing
+#pragma omp parallel
+    {
+        std::vector<Triangle> localTriangles;
+        
+        #pragma omp for collapse(3) schedule(dynamic, 2)
+        for (int x = 0; x < resolutionX; x++) {
+            for (int y = 0; y < resolutionY; y++) {
+                for (int z = 0; z < resolutionZ; z++) {
+                    int cubeIdx = (x * resolutionY * resolutionZ) + (y * resolutionZ) + z;
+                    
+                    float px = minX + x * stepX;
+                    float py = minY + y * stepY;
+                    float pz = minZ + z * stepZ;
+                    
+                    Vector3 cubeVertices[8] = {
+                        Vector3(px, py, pz),
+                        Vector3(px + stepX, py, pz),
+                        Vector3(px + stepX, py + stepY, pz),
+                        Vector3(px, py + stepY, pz),
+                        Vector3(px, py, pz + stepZ),
+                        Vector3(px + stepX, py, pz + stepZ),
+                        Vector3(px + stepX, py + stepY, pz + stepZ),
+                        Vector3(px, py + stepY, pz + stepZ)
+                    };
+                    
+                    float cubeValues[8];
+                    for (int i = 0; i < 8; i++) {
+                        cubeValues[i] = allCornerValues[cubeIdx * 8 + i];
                     }
                     
                     int cubeIndex = 0;
@@ -339,7 +395,7 @@ std::vector<Triangle> MarchingCubes::generateMesh(
                         continue;
                     }
 #endif
-                  
+                    
                     Vector3 vertList[12];
                     for (int i = 0; i < 12; i++) {
                         if (edgeTable[cubeIndex] & (1 << i)) {
@@ -357,22 +413,22 @@ std::vector<Triangle> MarchingCubes::generateMesh(
             }
         }
         
-        // Aggregate cache stats from this thread
         #pragma omp critical
         {
-            triangles.insert(triangles.end(), 
-                           localTriangles.begin(), 
-                           localTriangles.end());
-            
-            meshStats.totalHits += threadCache.hits;
-            meshStats.totalMisses += threadCache.misses;
-            meshStats.totalCacheEntries += threadCache.getCacheSize();
+            triangles.insert(triangles.end(), localTriangles.begin(), localTriangles.end());
         }
     }
     
-    // Store aggregate stats for later retrieval
+#ifdef USE_CACHE    
     lastCacheStats = meshStats;
-    
+#endif
+#ifdef PRINT_CALC_STATS    
+    // Accumulate stats (don't print yet)
+    auto t3 = std::chrono::high_resolution_clock::now();
+    double cornerTime = std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count() / 1000.0;
+    double mcTime = std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count() / 1000.0;
+    generationStats.add(cornerTime, mcTime);
+#endif    
     return triangles;
 }
 
@@ -392,6 +448,7 @@ void LODCalculator::recordLOD(int resolution) {
 }
 
 void LODCalculator::printStats(int totalPatches) {
+#ifdef PRINT_LOD_STATS
     if (s_lodStats.empty()) return;
     
     std::cout << "LOD Distribution:" << std::endl;
@@ -401,6 +458,7 @@ void LODCalculator::printStats(int totalPatches) {
                   << (100.0f * pair.second / totalPatches) << "%)" 
                   << " voxels:"<<pair.second*pair.first*pair.first*pair.first/1000<<" k"<<std::endl;
     }
+#endif
 }
 
 LODParameters LODCalculator::calculateLOD(const Vector3& objectCenter, const Vector3& objectSize, const Vector3& viewpoint) {
@@ -552,11 +610,11 @@ std::vector<Triangle> MarchingCubesObject::generateMeshWithSpatialCulling(
     
     std::vector<Triangle> allTriangles;
     MarchingCubes mc;
-    
+#ifdef USE_CACHE    
     // Initialize aggregate stats for this entire object
     MarchingCubes::CacheStats objectStats;
     objectStats.reset();
-    
+#endif   
     for (const Cube& cube : activeCubes) {
         std::vector<Triangle> cubeTriangles = mc.generateMesh(
             cube.position.x, cube.position.x + cube.size,
@@ -565,20 +623,21 @@ std::vector<Triangle> MarchingCubesObject::generateMeshWithSpatialCulling(
             resolution, resolution, resolution, cube.size, isolevel
         );
         allTriangles.insert(allTriangles.end(), cubeTriangles.begin(), cubeTriangles.end());
-        
+#ifdef USE_CACHE         
         // Accumulate stats from this cube's generation
         objectStats.totalHits += MarchingCubes::lastCacheStats.totalHits;
         objectStats.totalMisses += MarchingCubes::lastCacheStats.totalMisses;
         objectStats.totalCacheEntries += MarchingCubes::lastCacheStats.totalCacheEntries;
+#endif
     }
-    
+#ifdef USE_CACHE     
     // Store the accumulated stats
     MarchingCubes::lastCacheStats = objectStats;
-    
+   
     end = std::chrono::high_resolution_clock::now();
     duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
     stats.proctime = duration.count() - stats.treetime;
-    
+#endif     
     return allTriangles;
 }
 
@@ -876,22 +935,22 @@ void MarchingCubesScene::addObject(Vector3 center, Vector3 size, std::string nam
 
 std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEach) {
     std::vector<Triangle> allTriangles;
-    
+#ifdef USE_CACHE     
     // Initialize scene-wide aggregate stats
     MarchingCubes::CacheStats sceneStats;
     sceneStats.reset();
-    
+#endif   
     for (auto obj : objects) {
         auto objTriangles = obj->generateMesh(viewpoint);
         
 #ifdef CULL_FLOATERS
         obj->keepLargestComponent(objTriangles);
 #endif
-#ifdef PRINT_STATS
+#ifdef PRINT_OBJ_STATS
         obj->printStats();
 #endif            
         allTriangles.insert(allTriangles.end(), objTriangles.begin(), objTriangles.end());
-        
+#ifdef USE_CACHE          
         // Accumulate stats from this object
         sceneStats.totalHits += MarchingCubes::lastCacheStats.totalHits;
         sceneStats.totalMisses += MarchingCubes::lastCacheStats.totalMisses;
@@ -900,12 +959,14 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
         if (clearCachesAfterEach) {
             obj->clearCache();
         }
+#endif
     }
     
     // Store the scene-wide accumulated stats
+#ifdef USE_CACHE    
     MarchingCubes::lastCacheStats = sceneStats;
-    
     MarchingCubes::printAggregateMemoryUsage();   
+#endif
     return allTriangles;
 }
 

@@ -20,8 +20,8 @@
 #endif
 
 #define CULL_CUBES
-//#define PRINT_STATS
 #define CULL_FLOATERS
+#define PRINT_CALC_STATS
 
 class MarchingCubes;
 
@@ -51,7 +51,40 @@ public:
 
 typedef std::function<float(float, float, float)> SurfaceFunction;
 
-
+// Add near the top with other structs
+struct GenerationStats {
+    double totalCornerTime = 0;
+    double totalMCTime = 0;
+    int patchCount = 0;
+    
+    void reset() {
+        totalCornerTime = 0;
+        totalMCTime = 0;
+        patchCount = 0;
+    }
+    
+    void add(double cornerTime, double mcTime) {
+        totalCornerTime += cornerTime;
+        totalMCTime += mcTime;
+        patchCount++;
+    }
+    
+    void print() {
+#ifdef PRINT_CALC_STATS
+        double totalTime = totalCornerTime + totalMCTime;
+        if (totalTime == 0) return;
+        
+        std::cout << "\n=== Generation Summary (all patches) ===" << std::endl;
+        std::cout << "Patches processed:          " << patchCount << std::endl;
+        std::cout << "Corner evaluation (Perlin): " << totalCornerTime << " ms (" 
+                  << (totalCornerTime/totalTime*100) << "%)" << std::endl;
+        std::cout << "MC processing (geometry):   " << totalMCTime << " ms (" 
+                  << (totalMCTime/totalTime*100) << "%)" << std::endl;
+        std::cout << "TOTAL:                      " << totalTime << " ms" << std::endl;
+        std::cout << "Average per patch:          " << (totalTime/patchCount) << " ms" << std::endl;
+#endif
+    }
+};
 class MarchingCubes {
 protected:
     static const int edgeTable[256];
@@ -62,6 +95,8 @@ protected:
     void generateTrianglesForCube(int cubeIndex, const Vector3 vertList[12], std::vector<Triangle>& triangles);
 public:
  
+    static GenerationStats generationStats;
+    
     struct CacheStats {
 		int totalHits = 0;
 		int totalMisses = 0;
