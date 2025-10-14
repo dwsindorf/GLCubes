@@ -173,7 +173,6 @@ private:
     FastVertexCache cache;
     
     std::vector<Triangle> cachedMesh;
-	bool meshCacheValid;
 	int lastResolution;
 	float lastIsoValue;
     MarchingCubes::FieldType lastFieldType;
@@ -203,6 +202,7 @@ private:
 public:
     ObjectStats stats;
     LODParameters lod;
+	bool meshCacheValid;
 
     MarchingCubesObject(Vector3 pos, Vector3 sz, std::string nm);
     ~MarchingCubesObject(); 
@@ -210,7 +210,8 @@ public:
     size_t getCacheSize() const;
     Vector3 getCenter() const;
     Vector3 getSize() const;
-    std::vector<Triangle> generateMesh(const Vector3& viewpoint);
+    //std::vector<Triangle> generateMesh(const Vector3& viewpoint);
+    const std::vector<Triangle>& generateMesh(const Vector3& viewpoint);
     void keepLargestComponent(std::vector<Triangle>& triangles);
     void floodFillComponent(size_t startTriangle, std::vector<Triangle>& triangles,
                            std::unordered_map<uint64_t, std::vector<size_t>>& vertexToTriangles,

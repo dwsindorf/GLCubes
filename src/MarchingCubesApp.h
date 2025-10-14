@@ -255,6 +255,9 @@ class GLCanvas : public wxGLCanvas
     ShaderProgram m_phongShader;
     ShaderProgram m_triplanarShader; 
     ShaderProgram m_unlitShader;
+    
+    double m_accumulatedPaintTime;
+    bool m_trackingPaintTime;
 
      // MarchingCubes scene
     std::unique_ptr<MarchingCubesScene> m_scene;
@@ -267,7 +270,7 @@ class GLCanvas : public wxGLCanvas
     void ConvertMarchingCubesTriangles(const std::vector<Triangle>& mcTriangles);
     void RenderMesh();
     void CalculateFrameRate();
-    void updatePerformanceDisplay(long buildTimeMs, size_t triangleCount);
+    void updatePerformanceDisplay(double buildTimeMs, size_t triangleCount);
     Vector3 getOpenGLCameraPosition();
     void SetupShaderUniforms();
     void SetupTriplanarUniforms(); 

@@ -671,6 +671,9 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     m_useShaders = false;
     m_useTriplanar = true;
     m_texture = 0;
+    
+    m_accumulatedPaintTime = 0;
+    m_trackingPaintTime = false;
 }
 
 GLCanvas::~GLCanvas()
@@ -1299,23 +1302,24 @@ Vector3 GLCanvas::getOpenGLCameraPosition() {
     }
 }
 
-void GLCanvas::updatePerformanceDisplay(long buildTimeMs, size_t triangleCount) {
-    double buildTimeSeconds = buildTimeMs / 1000.0;
-    size_t memoryMB = 0;
+void GLCanvas::updatePerformanceDisplay(double buildTimeMs, size_t triangleCount) {
+    double buildTimeSeconds = buildTimeMs / 1000.0;  // Convert ms to seconds
     
+    size_t memoryMB = 0;
     if (m_scene) {
         auto sceneStats = m_scene->getPerformanceStats();
-        buildTimeSeconds = sceneStats.totalBuildTime;
         memoryMB = sceneStats.totalMemoryMB;
-        triangleCount = sceneStats.totalTriangles;
     }
     
     MainFrame* parent = dynamic_cast<MainFrame*>(GetParent());
     if (parent) {
+        std::cout << ">>> GLCanvas calling MainFrame::UpdatePerformanceStats with " 
+                  << buildTimeSeconds << "s, " << triangleCount << " triangles <<<" << std::endl;
         parent->UpdatePerformanceStats(buildTimeSeconds, memoryMB, triangleCount);
+    } else {
+        std::cout << ">>> ERROR: GetParent() is not MainFrame! <<<" << std::endl;
     }
 }
-
 void GLCanvas::SetupUnlitUniforms() {
     m_unlitShader.use();
     
@@ -1450,6 +1454,8 @@ void GLCanvas::PrintSceneTiming(const std::string& context,
 
 void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
 {
+    auto paintStart = std::chrono::high_resolution_clock::now();
+    
     wxPaintDC dc(this);
     if (!GetContext()) return;
     SetCurrent(*m_context);
@@ -1458,6 +1464,7 @@ void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
     if (!initialized) {
         InitGL();
         initialized = true;
+        return;
     }
     
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -1470,11 +1477,10 @@ void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
     GLfloat aspect = (GLfloat)width / (GLfloat)height;
     
     if (m_cameraMode == FPS) {
-        GLfloat aspect = (GLfloat)width / (GLfloat)height;
         gluPerspective(60.0, aspect, 0.1, 200.0);
     } else {
-        GLfloat aspect = (GLfloat)height / (GLfloat)width;
-        glFrustum(-1.0 * m_zoom, 1.0 * m_zoom, -aspect * m_zoom, aspect * m_zoom, 5.0, 100.0);
+        GLfloat aspectInv = (GLfloat)height / (GLfloat)width;
+        glFrustum(-1.0 * m_zoom, 1.0 * m_zoom, -aspectInv * m_zoom, aspectInv * m_zoom, 5.0, 100.0);
     }
     
     glMatrixMode(GL_MODELVIEW);
@@ -1493,16 +1499,33 @@ void GLCanvas::OnPaint(wxPaintEvent& WXUNUSED(event))
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_CULL_FACE);
-	if (m_lighting)
-		glEnable(GL_LIGHTING);
-	else
-		glDisable(GL_LIGHTING);
+    if (m_lighting)
+        glEnable(GL_LIGHTING);
+    else
+        glDisable(GL_LIGHTING);
     
+    auto renderStart = std::chrono::high_resolution_clock::now();
     RenderMesh();
+    auto renderEnd = std::chrono::high_resolution_clock::now();
     
+    auto swapStart = std::chrono::high_resolution_clock::now();
     SwapBuffers();
+    auto swapEnd = std::chrono::high_resolution_clock::now();
+    
+    auto paintEnd = std::chrono::high_resolution_clock::now();
+    
+    double renderTime = std::chrono::duration_cast<std::chrono::microseconds>(renderEnd - renderStart).count() / 1000.0;
+    double swapTime = std::chrono::duration_cast<std::chrono::microseconds>(swapEnd - swapStart).count() / 1000.0;
+    double totalPaintTime = std::chrono::duration_cast<std::chrono::microseconds>(paintEnd - paintStart).count() / 1000.0;
+    
+    // Accumulate paint time if tracking
+    if (m_trackingPaintTime) {
+        m_accumulatedPaintTime += totalPaintTime;
+    }
+    
+    //std::cout << "=== OnPaint() === RenderMesh: " << renderTime << " ms, SwapBuffers: " 
+    //          << swapTime << " ms, Total: " << totalPaintTime << " ms" << std::endl;
 }
-
 void GLCanvas::OnSize(wxSizeEvent& event)
 {
     wxGLCanvas::OnSize(event);
@@ -1538,12 +1561,17 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
         ReleaseMouse();
         
         if (m_type == MarchingCubes::TERRAIN_GRID && m_cameraMode == FPS) {
+            auto frameStart = std::chrono::high_resolution_clock::now();
+            
+            // Start tracking paint time
+            m_accumulatedPaintTime = 0;
+            m_trackingPaintTime = true;
+            
             auto t1 = std::chrono::high_resolution_clock::now();
             
             LODCalculator::resetStats();
             MarchingCubes::generationStats.reset();
             
-            // Stage 1: Patch management
             m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw,
                                              m_lastTerrainPosition, m_lastTerrainYaw,
                                              LODCalculator::s_fovHorizontal,
@@ -1553,7 +1581,6 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
             auto t2 = std::chrono::high_resolution_clock::now();
             double patchTime = std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count() / 1e6;
             
-            // Stage 2: Mesh generation
             int patchCount = m_scene->getObjectNames().size();
             if (patchCount > 0) {
                 auto mcTriangles = m_scene->generateScene(false);
@@ -1562,7 +1589,6 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
                 auto t3 = std::chrono::high_resolution_clock::now();
                 double meshTime = std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count() / 1e6;
                 
-                // Stage 3: VBO upload
                 MakeDisplayList();
                 
                 auto t4 = std::chrono::high_resolution_clock::now();
@@ -1576,12 +1602,37 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
             m_lastTerrainYaw = m_fpsYaw;
             m_lastTerrainPosition = m_fpsPosition;
             
-            auto endTime = std::chrono::high_resolution_clock::now();
-            auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(endTime - t1);
-            updatePerformanceDisplay(duration.count(), m_marchingCubesMesh.size());
+            auto beforeRefresh = std::chrono::high_resolution_clock::now();
+            
+            // Get CPU time before refresh
+            auto frameEnd = std::chrono::high_resolution_clock::now();
+            auto totalDuration = std::chrono::duration_cast<std::chrono::microseconds>(frameEnd - frameStart);
+            double cpuTimeMs = totalDuration.count() / 1000.0;
+            
+            std::cout << "\n=== Complete Frame Timing ===" << std::endl;
+            std::cout << "CPU work (patch+mesh+VBO): " << cpuTimeMs << " ms" << std::endl;
+            std::cout << ">>> Calling updatePerformanceDisplay with CPU time: " << cpuTimeMs << " ms <<<" << std::endl;
+            
+            m_scene->setViewpoint(m_fpsPosition);
+            
+            // Trigger refresh - this will call OnPaint asynchronously
+            Refresh();
+            
+            // Process events to force paint to happen NOW
+            wxYield();
+            
+            // Now check accumulated paint time
+            m_trackingPaintTime = false;
+            double totalWithPaints = cpuTimeMs + m_accumulatedPaintTime;
+            
+            std::cout << "Accumulated paint time: " << m_accumulatedPaintTime << " ms" << std::endl;
+            std::cout << ">>> TOTAL (CPU + paints) = " << totalWithPaints << " ms <<<" << std::endl;
+            
+            // Update UI with complete time
+            updatePerformanceDisplay(totalWithPaints, m_marchingCubesMesh.size());
+        } else {
+            Refresh();
         }
-        
-        Refresh();
     }
 }
 void GLCanvas::OnMouseMove(wxMouseEvent& event)
