@@ -258,6 +258,9 @@ class GLCanvas : public wxGLCanvas
     
     double m_accumulatedPaintTime;
     bool m_trackingPaintTime;
+    
+    size_t m_lastVBOTriangleCount;
+    std::vector<std::string> m_lastPatchList;
 
      // MarchingCubes scene
     std::unique_ptr<MarchingCubesScene> m_scene;

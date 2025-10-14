@@ -1584,19 +1584,32 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
             int patchCount = m_scene->getObjectNames().size();
             if (patchCount > 0) {
                 auto mcTriangles = m_scene->generateScene(false);
-                ConvertMarchingCubesTriangles(mcTriangles);
                 
-                auto t3 = std::chrono::high_resolution_clock::now();
-                double meshTime = std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count() / 1e6;
-                
-                MakeDisplayList();
-                
-                auto t4 = std::chrono::high_resolution_clock::now();
-                double vboTime = std::chrono::duration_cast<std::chrono::microseconds>(t4 - t3).count() / 1e6;
-                
-                PrintSceneTiming("Mouse Rotation", patchTime, meshTime, vboTime);
-                LODCalculator::printStats(patchCount);
-                MarchingCubes::generationStats.print();
+                // Check if scene actually changed
+                    std::vector<std::string> currentPatches = m_scene->getObjectNames();
+                    bool sceneChanged = (currentPatches != m_lastPatchList) || 
+                                       (mcTriangles.size() != m_lastVBOTriangleCount);
+                if(sceneChanged){
+					ConvertMarchingCubesTriangles(mcTriangles);
+					
+					auto t3 = std::chrono::high_resolution_clock::now();
+					double meshTime = std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count() / 1e6;
+					
+					MakeDisplayList();
+					
+					m_lastPatchList = currentPatches;
+					m_lastVBOTriangleCount = mcTriangles.size();
+					
+					auto t4 = std::chrono::high_resolution_clock::now();
+					double vboTime = std::chrono::duration_cast<std::chrono::microseconds>(t4 - t3).count() / 1e6;
+					
+					PrintSceneTiming("Mouse Rotation", patchTime, meshTime, vboTime);
+					LODCalculator::printStats(patchCount);
+					MarchingCubes::generationStats.print();
+					std::cout << "VBO rebuilt (" << mcTriangles.size() << " triangles)" << std::endl;
+                }
+                else
+                    std::cout << "VBO reused (no changes)" << std::endl;
             }
             
             m_lastTerrainYaw = m_fpsYaw;
@@ -1768,19 +1781,35 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
 		int patchCount = m_scene->getObjectNames().size();
 		if (patchCount > 0) {
 			auto mcTriangles = m_scene->generateScene(false);
-			ConvertMarchingCubesTriangles(mcTriangles);
-			
-			auto t3 = std::chrono::high_resolution_clock::now();
-			double meshTime = std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count() / 1e6;
-			
-			MakeDisplayList();
-			
-			auto t4 = std::chrono::high_resolution_clock::now();
-			double vboTime = std::chrono::duration_cast<std::chrono::microseconds>(t4 - t3).count() / 1e6;
-			
-			PrintSceneTiming("Keyboard Movement", patchTime, meshTime, vboTime);
-			LODCalculator::printStats(patchCount);
-			MarchingCubes::generationStats.print();
+
+			// Check if scene actually changed
+			std::vector<std::string> currentPatches = m_scene->getObjectNames();
+			bool sceneChanged = (currentPatches != m_lastPatchList)
+					|| (mcTriangles.size() != m_lastVBOTriangleCount);
+			if (sceneChanged) {
+
+				ConvertMarchingCubesTriangles(mcTriangles);
+		        std::cout << "VBO rebuilt (" << mcTriangles.size() << " triangles)" << std::endl;
+		        
+				auto t3 = std::chrono::high_resolution_clock::now();
+				double meshTime = std::chrono::duration_cast<
+						std::chrono::microseconds>(t3 - t2).count() / 1e6;
+
+				MakeDisplayList();
+
+				m_lastPatchList = currentPatches;
+				m_lastVBOTriangleCount = mcTriangles.size();
+
+				auto t4 = std::chrono::high_resolution_clock::now();
+				double vboTime = std::chrono::duration_cast<
+						std::chrono::microseconds>(t4 - t3).count() / 1e6;
+
+				PrintSceneTiming("Keyboard Movement", patchTime, meshTime,
+						vboTime);
+				LODCalculator::printStats(patchCount);
+				MarchingCubes::generationStats.print();
+			} else
+				std::cout << "VBO reused (no changes)" << std::endl;
 		}
 		
 		m_lastTerrainPosition = m_fpsPosition;
