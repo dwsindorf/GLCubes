@@ -24,7 +24,7 @@
 #define PRINT_CALC_STATS
 
 class MarchingCubes;
-
+class MarchingCubesObject;
 struct Cube {
     Vector3 position;
     float size;
@@ -136,7 +136,7 @@ public:
     static void setField(FieldType);
     static void printAggregateMemoryUsage();
 
-    std::vector<Triangle> generateMesh(float minX, float maxX, float minY, float maxY, float minZ, float maxZ,
+    std::vector<Triangle> generateMesh(MarchingCubesObject&, float minX, float maxX, float minY, float maxY, float minZ, float maxZ,
                                       int resolutionX, int resolutionY, int resolutionZ, float cubesize, 
                                       float isolevel = 0.0f);
 };
@@ -162,7 +162,10 @@ public:
     static void resetStats();
     static void recordLOD(int resolution);
     static void printStats(int totalPatches);
-    static LODParameters calculateLOD(const Vector3& objectCenter, const Vector3& objectSize, const Vector3& viewpoint);
+    static LODParameters calculateLOD(const Vector3& objectCenter, 
+                                         const Vector3& objectSize, 
+                                         const Vector3& viewpoint,
+                                         int currentResolution = -1); 
 };
 
 class MarchingCubesObject {

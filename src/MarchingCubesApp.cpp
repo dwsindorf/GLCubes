@@ -801,7 +801,7 @@ void GLCanvas::SetupViewport(int width, int height)
     GLfloat aspect = (GLfloat)height / (GLfloat)width;
     
     if (m_cameraMode == FPS) {
-        gluPerspective(60.0, 1.0/aspect, 0.1, 200.0);
+        gluPerspective(60.0, 1.0/aspect, 0.01, 200.0);
     } else {
         glFrustum(-1.0 * m_zoom, 1.0 * m_zoom, -aspect * m_zoom, aspect * m_zoom, 1.0, 100.0);
     }

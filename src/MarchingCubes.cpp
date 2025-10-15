@@ -4,9 +4,11 @@
 #include <atomic>
 
 //#define PRINT_LOD_STATS
+//#define PRINT_OBJ_STATS
 //#define SHOW_CULL_TIMING 
 //#define USE_CACHE  // Enable to use cache (currently slower than direct calls)
 //#define TEST
+#define ADD_FLOOR
 // Cube constructor
 Cube::Cube(Vector3 pos, float s) : position(pos), size(s) {}
 
@@ -119,7 +121,7 @@ float noisySphere(float x, float y, float z) {
     return baseSphere + noiseValue;
 }
 
-//#define ADD_FLOOR
+
 //#define TEST
 float terrain3D(float x, float y, float z) {
 #ifdef TEST
@@ -129,11 +131,11 @@ float terrain3D(float x, float y, float z) {
     static PerlinNoise noise2(67890);
 #ifdef ADD_FLOOR   
     // Modulate floor height with 2D noise
-    float baseFloorHeight = 0.75f;
+    float baseFloorHeight = 0.5f;
     //float floorNoise = (noise1.octaveNoise(x * 30.0f, 0, z * 30.0f, 1, 0.5f));
-    float floorNoise = noise1.octaveNoise(x, y*0.1, z, 2, 10.0f,2.0,0.2f,0.5f);
+    //float floorNoise = noise1.octaveNoise(x, y*0.1, z, 2, 10.0f,2.0,0.2f,0.5f);
     
-    float floorHeight = baseFloorHeight + 1e-1*floorNoise;
+    float floorHeight = baseFloorHeight;// + 1e-1*floorNoise;
     
     // Hard cutoff below modulated floor
     if (y < floorHeight) {
@@ -274,7 +276,7 @@ void MarchingCubes::generateTrianglesForCube(int cubeIndex, const Vector3 vertLi
 }
 
 std::vector<Triangle> MarchingCubes::generateMesh(
-    float minX, float maxX, float minY, float maxY, float minZ, float maxZ,
+		MarchingCubesObject&obj,float minX, float maxX, float minY, float maxY, float minZ, float maxZ,
     int resolutionX, int resolutionY, int resolutionZ, float cubesize,
     float isolevel) {
 
@@ -375,6 +377,7 @@ std::vector<Triangle> MarchingCubes::generateMesh(
                     
 #ifdef CULL_CUBES
                     if (edgeTable[cubeIndex] == 0) {
+                    	obj.stats.culledVoxels++;
                         continue;
                     }
 #endif
@@ -440,48 +443,60 @@ void LODCalculator::printStats(int totalPatches) {
 #endif
 }
 
-LODParameters LODCalculator::calculateLOD(const Vector3& objectCenter, const Vector3& objectSize, const Vector3& viewpoint) {
+LODParameters LODCalculator::calculateLOD(const Vector3& objectCenter, 
+                                         const Vector3& objectSize, 
+                                         const Vector3& viewpoint,
+                                         int currentResolution) {
     float distance = (objectCenter - viewpoint).length();
     
     LODParameters lod;
     
     if (MarchingCubes::scene_type == MarchingCubes::TERRAIN_GRID) {
-		if (distance < 3.0f) {
-			lod.cubeSize = 2.5f;
-			lod.resolution = 64;      // Near: high detail
-		}
-		else if (distance < 10.0f) {
-			lod.cubeSize = 3.0f;
-			lod.resolution = 32;      // Near: high detail
-		} else if (distance < 25.0f) {
-			lod.cubeSize = 6.0f;
-			lod.resolution = 16;    // Mid: 4x bigger, 2x lower res = 2x cheaper
-		} else if (distance < 50.0f) {
-			lod.cubeSize = 12.0f;
-			lod.resolution = 8;     // Far: 4x bigger, 2x lower res = 2x cheaper
-		} else {
-			lod.cubeSize = 24.0f;
-			lod.resolution = 4; // Very far: 2x bigger, 2x lower res = same cost
-		}
+        // Hysteresis: add 10% buffer if transitioning to lower detail (higher distance threshold)
+        // This prevents rapid switching at LOD boundaries
+        float hysteresis = 1.0f;
+        if (currentResolution > 0) {
+            hysteresis = 1.1f;  // 10% buffer zone
+        }
+        
+        if (distance < 3.0f) {
+            lod.cubeSize = 2.5f;
+            lod.resolution = 64;
+        }
+        else if (distance < 10.0f * hysteresis) {
+            lod.cubeSize = 3.0f;
+            lod.resolution = 32;
+        } 
+        else if (distance < 25.0f * hysteresis) {
+            lod.cubeSize = 6.0f;
+            lod.resolution = 16;
+        } 
+        else if (distance < 50.0f * hysteresis) {
+            lod.cubeSize = 12.0f;
+            lod.resolution = 8;
+        } 
+        else {
+            lod.cubeSize = 24.0f;
+            lod.resolution = 4;
+        }
 
-		// Allow detail scale to modulate resolution
-		lod.resolution = (int) (lod.resolution * s_terrainDetailScale);
-		lod.resolution = std::max(4, std::min(64, lod.resolution));
+        // Allow detail scale to modulate resolution
+        lod.resolution = (int)(lod.resolution * s_terrainDetailScale);
+        lod.resolution = std::max(4, std::min(64, lod.resolution));
 
-		lod.effectiveDetail = lod.cubeSize / lod.resolution;
+        lod.effectiveDetail = lod.cubeSize / lod.resolution;
 
-		recordLOD(lod.resolution);
-	} else {
-		float cubeSize = 0.25f;
-		float referenceDistance = 5.0f;
-		int resolution = (int) (MarchingCubes::baseResolution
-				* referenceDistance / distance);
-		resolution = std::max(2, std::min(32, resolution));
+        recordLOD(lod.resolution);
+    } else {
+        float cubeSize = 0.25f;
+        float referenceDistance = 5.0f;
+        int resolution = (int)(MarchingCubes::baseResolution * referenceDistance / distance);
+        resolution = std::max(2, std::min(32, resolution));
 
-		lod.cubeSize = cubeSize;
-		lod.resolution = resolution;
-		lod.effectiveDetail = cubeSize / resolution;
-	}
+        lod.cubeSize = cubeSize;
+        lod.resolution = resolution;
+        lod.effectiveDetail = cubeSize / resolution;
+    }
     
     return lod;
 }
@@ -614,6 +629,7 @@ std::vector<Triangle> MarchingCubesObject::generateMeshWithSpatialCulling(
         auto cubeStart = std::chrono::high_resolution_clock::now();
         
         std::vector<Triangle> cubeTriangles = mc.generateMesh(
+        	*this,
             cube.position.x, cube.position.x + cube.size,
             cube.position.y, cube.position.y + cube.size,
             cube.position.z, cube.position.z + cube.size,
@@ -646,7 +662,7 @@ std::vector<Triangle> MarchingCubesObject::generateMeshWithSpatialCulling(
     return allTriangles;
 }
 const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& viewpoint) {
-    LODParameters newLod = LODCalculator::calculateLOD(center, size, viewpoint);
+	LODParameters newLod = LODCalculator::calculateLOD(center, size, viewpoint, lastResolution);
     
     bool lodChanged = (newLod.resolution != lastResolution);
     bool isoChanged = (MarchingCubes::isoLevel != lastIsoValue);
@@ -881,13 +897,17 @@ void MarchingCubesObject::printStats() {
     std::cout << "=== Object '" << name << "' Stats ===" << std::endl;
     lod.printStats();
     //cache.printStats();
-   
-    
+     
     if (stats.totalCubes > 0) {
         std::cout << "  Cubes:     active " << (stats.totalCubes - stats.culledCubes)
                   << " culled:" << stats.culledCubes 
                   << "/" << stats.totalCubes
                   << " (" << 100.0 * stats.culledCubes / stats.totalCubes << " %)" << std::endl;
+        int voxels=stats.totalCubes*lod.resolution*lod.resolution*lod.resolution;
+        std::cout << "  Voxels:    active " << (voxels - stats.culledVoxels)
+                          << " culled:" << stats.culledVoxels 
+                          << "/" << voxels
+                          << " (" << 100.0 * stats.culledVoxels / voxels << " %)" << std::endl;
     }
     if (stats.floaters > 0) {
         std::cout << "  Floaters:  " << stats.floaters << " Triangles kept: " 
@@ -999,8 +1019,7 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
     std::cout << "Total patches: " << objects.size() << std::endl;
     std::cout << "Cached: " << cachedCount << " patches, Regenerated: " << regeneratedCount << " patches" << std::endl;
     std::cout << "LOD calculations: " << lodCalculationTime << " ms" << std::endl;
-    std::cout << "generateMesh calls: " << meshGenTime << " ms" << std::endl;
-    std::cout << "  (includes " << MarchingCubes::generationStats.totalCornerTime << " ms Perlin + " 
+    std::cout << "generateMesh calls: " << meshGenTime << " ms (includes " << MarchingCubes::generationStats.totalCornerTime << " ms Perlin + " 
               << MarchingCubes::generationStats.totalMCTime << " ms MC)" << std::endl;
     std::cout << "Triangle insertion: " << triangleInsertTime << " ms" << std::endl;
     std::cout << "Loop overhead: " << otherTime << " ms" << std::endl;
