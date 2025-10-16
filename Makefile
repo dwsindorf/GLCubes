@@ -21,16 +21,7 @@ OBJECTS       = $(CFILES:%.cpp=%.o)
 
 # Defines - matching working wxgears configuration
 DEFINES       = -DWXWIN -DGLEW_STATIC -DGLUE -w -Wall -Wno-non-virtual-dtor -fno-strict-aliasing -fpermissive
-
-# Compiler flags (include both current and src directories)
-#CFLAGS        = $(OPTLVL) $(DEFINES) -I./ -I$(SRCDIR)/
-
-# Libraries - let wx-config handle the complexity
-#LIBS          = `wx-config --libs --gl_libs`
-
 CFLAGS = $(OPTLVL) $(DEFINES) -I./ -I$(SRCDIR)/ -fopenmp 
-#LIBS = `wx-config --libs --gl_libs` -lglew32 -lopengl32 -lglu32 -lgomp
-#LIBS = -lglew32 -lopengl32 -lglu32 `wx-config --libs --gl_libs` -lgomp
 LIBS = -lglew32 -lopengl32 -lglu32 `wx-config --libs --gl_libs` -lgomp
 #################
 # Build targets

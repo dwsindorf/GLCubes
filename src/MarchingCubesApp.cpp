@@ -692,31 +692,12 @@ void GLCanvas::InitGL()
     
 #ifdef _WIN32
     GLenum err = glewInit();
-        if (err != GLEW_OK) {
-            std::cerr << "GLEW initialization failed: " << glewGetErrorString(err) << std::endl;
-            return;
-        }
-        std::cout << "GLEW initialized successfully" << std::endl;
-        std::cout << "OpenGL Version: " << glGetString(GL_VERSION) << std::endl;
-        
-        // Check for compute shader support (OpenGL 4.3+)
-        GLint major = 0, minor = 0;
-        glGetIntegerv(GL_MAJOR_VERSION, &major);
-        glGetIntegerv(GL_MINOR_VERSION, &minor);
-        
-        bool computeShadersSupported = (major > 4) || (major == 4 && minor >= 3);
-        
-        if (!computeShadersSupported) {
-            std::cerr << "WARNING: OpenGL 4.3+ required for compute shaders (have " 
-                      << major << "." << minor << "). GPU Perlin disabled." << std::endl;
-        } else {
-            std::cout << "Compute shaders supported (OpenGL " << major << "." << minor << ")!" << std::endl;
-            
-            // Initialize GPU batch system
-            if (!GPUPerlinBatch::initialize()) {
-                std::cerr << "Failed to initialize GPU Perlin compute shader" << std::endl;
-            }
-        }
+    if (err != GLEW_OK) {
+        std::cerr << "GLEW initialization failed: " << glewGetErrorString(err) << std::endl;
+        return;
+    }
+    std::cout << "GLEW initialized successfully" << std::endl;
+    std::cout << "OpenGL Version: " << glGetString(GL_VERSION) << std::endl;
 #endif
 
     wxInitAllImageHandlers();
