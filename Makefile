@@ -10,7 +10,7 @@ SHELL          = /bin/sh
 #################
 CC            = g++
 PROGRAM       = MarchingCubesGL
-OPTLVL        = -g
+OPTLVL        = -O3
 
 # Source files (in src directory, objects in current directory)
 SRCDIR        = src

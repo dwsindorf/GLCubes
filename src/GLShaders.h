@@ -14,20 +14,39 @@
 #include <string>
 #include <iostream>
 
+// CRITICAL: Include GLEW first, before any other GL headers!
 #ifdef _WIN32
 #define GLEW_STATIC
 #include <GL/glew.h>
+#include <windows.h>
 #endif
 
-#ifdef __DARWIN__
-    #include <OpenGL/gl.h>
-    #include <OpenGL/glu.h>
+#ifdef __APPLE__
+#include <OpenGL/gl3.h>
 #else
-    #include <GL/gl.h>
-    #include <GL/glu.h>
+#include <GL/gl.h>
 #endif
-
 #include <map>
+
+class ComputeShader {
+private:
+    GLuint program;
+    GLuint computeShader;
+    
+public:
+    ComputeShader();
+    ~ComputeShader();
+    
+    bool loadFromFile(const std::string& computePath);
+    void use();
+    void unuse();
+    void setUniform(const std::string& name, float value);
+    void setUniform(const std::string& name, int value);
+    void setUniform(const std::string& name, const float* value, int count);
+    void dispatch(int x, int y, int z);
+    GLuint getProgram() const { return program; }
+};
+
 // Add this before GLCanvas class definition
 class ShaderProgram {
 private:
