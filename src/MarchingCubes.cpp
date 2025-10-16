@@ -3,12 +3,11 @@
 #include <cmath>
 #include <atomic>
 
-//#define PRINT_LOD_STATS
+#define PRINT_LOD_STATS
 //#define PRINT_OBJ_STATS
 //#define SHOW_CULL_TIMING 
 //#define USE_CACHE  // Enable to use cache (currently slower than direct calls)
 //#define TEST
-#define USE_GPU_CORNERS false
 #define ADD_FLOOR
 // Cube constructor
 Cube::Cube(Vector3 pos, float s) : position(pos), size(s) {}
@@ -277,10 +276,10 @@ void MarchingCubes::generateTrianglesForCube(int cubeIndex, const Vector3 vertLi
 }
 
 std::vector<Triangle> MarchingCubes::generateMesh(
+    MarchingCubesObject& obj,
     float minX, float maxX, float minY, float maxY, float minZ, float maxZ,
     int resolutionX, int resolutionY, int resolutionZ, float cubesize,
-    float isolevel,
-    const std::vector<float>* gpuCornerGrid) {  // Add optional GPU corner grid parameter
+    float isolevel) {
 
     std::vector<Triangle> triangles;
     
@@ -295,75 +294,39 @@ std::vector<Triangle> MarchingCubes::generateMesh(
     };
     
     SurfaceFunction fieldFunc = MarchingCubes::field;
-    CacheStats meshStats;
     
+    // Stage 1: Evaluate UNIQUE corners only
     auto t1 = std::chrono::high_resolution_clock::now();
     
     int gridSizeX = resolutionX + 1;
     int gridSizeY = resolutionY + 1;
     int gridSizeZ = resolutionZ + 1;
+    std::vector<float> cornerGrid(gridSizeX * gridSizeY * gridSizeZ);
     
-    std::vector<float> cornerGrid;
-    
-    // Stage 1: Get corner values (either from GPU or compute on CPU)
-    if (gpuCornerGrid != nullptr) {
-    	//std::cout<<"Using GPU corner grid"<<std::endl;
-        // Use pre-computed GPU corner grid
-        cornerGrid = *gpuCornerGrid;
-    } else {
-        // Compute on CPU (original code)
-    	//std::cout<<"Compute corner grid on CPU"<<std::endl;
-        cornerGrid.resize(gridSizeX * gridSizeY * gridSizeZ);
-        
 #pragma omp parallel
-        {
-            SurfaceFunction surface = fieldFunc;
-            
-            #pragma omp for collapse(3) schedule(dynamic, 8)
-            for (int x = 0; x <= resolutionX; x++) {
-                for (int y = 0; y <= resolutionY; y++) {
-                    for (int z = 0; z <= resolutionZ; z++) {
-                        float px = minX + x * stepX;
-                        float py = minY + y * stepY;
-                        float pz = minZ + z * stepZ;
-                        
-                        int idx = x * gridSizeY * gridSizeZ + y * gridSizeZ + z;
-                        cornerGrid[idx] = surface(px, py, pz);
-                    }
+    {
+        // Direct assignment - no lambda wrapper
+        SurfaceFunction surface = fieldFunc;
+        
+        // Evaluate each corner position ONCE
+        #pragma omp for collapse(3) schedule(dynamic, 8)
+        for (int x = 0; x <= resolutionX; x++) {
+            for (int y = 0; y <= resolutionY; y++) {
+                for (int z = 0; z <= resolutionZ; z++) {
+                    float px = minX + x * stepX;
+                    float py = minY + y * stepY;
+                    float pz = minZ + z * stepZ;
+                    
+                    int idx = x * gridSizeY * gridSizeZ + y * gridSizeZ + z;
+                    cornerGrid[idx] = surface(px, py, pz);
                 }
-            }
-        }
-    }
-    
-    auto t1_5 = std::chrono::high_resolution_clock::now();
-    
-    // Stage 2: Build cache-friendly per-cube corner array
-    int totalCubes = resolutionX * resolutionY * resolutionZ;
-    std::vector<float> allCornerValues(totalCubes * 8);
-    
-    #pragma omp parallel for collapse(3) schedule(static)
-    for (int x = 0; x < resolutionX; x++) {
-        for (int y = 0; y < resolutionY; y++) {
-            for (int z = 0; z < resolutionZ; z++) {
-                int cubeIdx = (x * resolutionY * resolutionZ) + (y * resolutionZ) + z;
-                int base = cubeIdx * 8;
-                
-                // Copy 8 corners for this cube
-                allCornerValues[base+0] = cornerGrid[x * gridSizeY * gridSizeZ + y * gridSizeZ + z];
-                allCornerValues[base+1] = cornerGrid[(x+1) * gridSizeY * gridSizeZ + y * gridSizeZ + z];
-                allCornerValues[base+2] = cornerGrid[(x+1) * gridSizeY * gridSizeZ + (y+1) * gridSizeZ + z];
-                allCornerValues[base+3] = cornerGrid[x * gridSizeY * gridSizeZ + (y+1) * gridSizeZ + z];
-                allCornerValues[base+4] = cornerGrid[x * gridSizeY * gridSizeZ + y * gridSizeZ + (z+1)];
-                allCornerValues[base+5] = cornerGrid[(x+1) * gridSizeY * gridSizeZ + y * gridSizeZ + (z+1)];
-                allCornerValues[base+6] = cornerGrid[(x+1) * gridSizeY * gridSizeZ + (y+1) * gridSizeZ + (z+1)];
-                allCornerValues[base+7] = cornerGrid[x * gridSizeY * gridSizeZ + (y+1) * gridSizeZ + (z+1)];
             }
         }
     }
     
     auto t2 = std::chrono::high_resolution_clock::now();
     
-    // Stage 3: Marching cubes processing (unchanged)
+    // Stage 2: Marching cubes - direct cornerGrid access (no reorganization!)
 #pragma omp parallel
     {
         std::vector<Triangle> localTriangles;
@@ -372,8 +335,6 @@ std::vector<Triangle> MarchingCubes::generateMesh(
         for (int x = 0; x < resolutionX; x++) {
             for (int y = 0; y < resolutionY; y++) {
                 for (int z = 0; z < resolutionZ; z++) {
-                    int cubeIdx = (x * resolutionY * resolutionZ) + (y * resolutionZ) + z;
-                    
                     float px = minX + x * stepX;
                     float py = minY + y * stepY;
                     float pz = minZ + z * stepZ;
@@ -389,10 +350,16 @@ std::vector<Triangle> MarchingCubes::generateMesh(
                         Vector3(px, py + stepY, pz + stepZ)
                     };
                     
+                    // Direct access to cornerGrid
                     float cubeValues[8];
-                    for (int i = 0; i < 8; i++) {
-                        cubeValues[i] = allCornerValues[cubeIdx * 8 + i];
-                    }
+                    cubeValues[0] = cornerGrid[x * gridSizeY * gridSizeZ + y * gridSizeZ + z];
+                    cubeValues[1] = cornerGrid[(x+1) * gridSizeY * gridSizeZ + y * gridSizeZ + z];
+                    cubeValues[2] = cornerGrid[(x+1) * gridSizeY * gridSizeZ + (y+1) * gridSizeZ + z];
+                    cubeValues[3] = cornerGrid[x * gridSizeY * gridSizeZ + (y+1) * gridSizeZ + z];
+                    cubeValues[4] = cornerGrid[x * gridSizeY * gridSizeZ + y * gridSizeZ + (z+1)];
+                    cubeValues[5] = cornerGrid[(x+1) * gridSizeY * gridSizeZ + y * gridSizeZ + (z+1)];
+                    cubeValues[6] = cornerGrid[(x+1) * gridSizeY * gridSizeZ + (y+1) * gridSizeZ + (z+1)];
+                    cubeValues[7] = cornerGrid[x * gridSizeY * gridSizeZ + (y+1) * gridSizeZ + (z+1)];
                     
                     int cubeIndex = 0;
                     for (int i = 0; i < 8; i++) {
@@ -403,6 +370,7 @@ std::vector<Triangle> MarchingCubes::generateMesh(
                     
 #ifdef CULL_CUBES
                     if (edgeTable[cubeIndex] == 0) {
+                        obj.stats.culledVoxels++;
                         continue;
                     }
 #endif
@@ -436,6 +404,7 @@ std::vector<Triangle> MarchingCubes::generateMesh(
     double mcTime = std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count() / 1000.0;
     generationStats.add(cornerTime, mcTime);
 #endif    
+    
     return triangles;
 }
 
@@ -527,10 +496,10 @@ LODParameters LODCalculator::calculateLOD(const Vector3& objectCenter,
 }
 
 // MarchingCubesObject implementation
-//MarchingCubesObject::MarchingCubesObject(Vector3 pos, Vector3 sz, std::string nm) 
-//    : center(pos), size(sz), name(nm), 
-//      meshCacheValid(false), lastResolution(-1), 
-//      lastIsoValue(0.0f), lastFieldType(MarchingCubes::INIT) {}
+MarchingCubesObject::MarchingCubesObject(Vector3 pos, Vector3 sz, std::string nm) 
+    : center(pos), size(sz), name(nm), 
+      meshCacheValid(false), lastResolution(-1), 
+      lastIsoValue(0.0f), lastFieldType(MarchingCubes::INIT) {}
 
 std::string MarchingCubesObject::getName() const { 
     return name; 
@@ -635,25 +604,51 @@ std::vector<Triangle> MarchingCubesObject::generateMeshWithSpatialCulling(
     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - totalStart);
     stats.treetime = duration.count();
     
+    static double totalSubdivTime = 0;
+    static double totalCullTime = 0;
+    static double totalCubeInsertTime = 0;  // Add this
+    static int callCount = 0;
+    
+    totalSubdivTime += subdivTime;
+    totalCullTime += cullTime;
+    callCount++;
+    
     std::vector<Triangle> allTriangles;
-    allTriangles.reserve(activeCubes.size() * 2000);
+    // Pre-allocate to avoid reallocations
+    allTriangles.reserve(activeCubes.size() * 2000);  // Estimate ~2000 triangles per cube
     
     MarchingCubes mc;
     
     for (const Cube& cube : activeCubes) {
-        // Pass GPU corner grid if available
-        const std::vector<float>* gpuCorners = useGPUCorners ? &gpuCornerGrid : nullptr;
+        auto cubeStart = std::chrono::high_resolution_clock::now();
         
         std::vector<Triangle> cubeTriangles = mc.generateMesh(
+        	*this,
             cube.position.x, cube.position.x + cube.size,
             cube.position.y, cube.position.y + cube.size,
             cube.position.z, cube.position.z + cube.size,
-            resolution, resolution, resolution, cube.size, isolevel,
-            gpuCorners);  // Pass GPU corners
-            
+            resolution, resolution, resolution, cube.size, isolevel
+        );
+        
+        auto insertStart = std::chrono::high_resolution_clock::now();
         allTriangles.insert(allTriangles.end(), cubeTriangles.begin(), cubeTriangles.end());
+        auto insertEnd = std::chrono::high_resolution_clock::now();
+        
+        double insertTime = std::chrono::duration_cast<std::chrono::microseconds>(insertEnd - insertStart).count() / 1000.0;
+        totalCubeInsertTime += insertTime;
     }
-     
+#ifdef SHOW_CULL_TIMING    
+    if (callCount % 50 == 0) {
+        std::cout << "\n=== Spatial Culling Stats (last 50 patches) ===" << std::endl;
+        std::cout << "Avg subdivision time: " << (totalSubdivTime / 50) << " ms/patch" << std::endl;
+        std::cout << "Avg culling time: " << (totalCullTime / 50) << " ms/patch" << std::endl;
+        std::cout << "Avg cube→patch insertion: " << (totalCubeInsertTime / 50) << " ms/patch" << std::endl;
+        totalSubdivTime = 0;
+        totalCullTime = 0;
+        totalCubeInsertTime = 0;
+        callCount = 0;
+    }
+#endif     
     end = std::chrono::high_resolution_clock::now();
     duration = std::chrono::duration_cast<std::chrono::microseconds>(end - totalStart);
     stats.proctime = duration.count() - stats.treetime;
@@ -661,7 +656,7 @@ std::vector<Triangle> MarchingCubesObject::generateMeshWithSpatialCulling(
     return allTriangles;
 }
 const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& viewpoint) {
-    LODParameters newLod = LODCalculator::calculateLOD(center, size, viewpoint, lastResolution);
+	LODParameters newLod = LODCalculator::calculateLOD(center, size, viewpoint, lastResolution);
     
     bool lodChanged = (newLod.resolution != lastResolution);
     bool isoChanged = (MarchingCubes::isoLevel != lastIsoValue);
@@ -669,10 +664,10 @@ const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& vi
     
     if (meshCacheValid && !lodChanged && !isoChanged && !fieldChanged) {
         MarchingCubes::lastCacheStats.reset();
-        return cachedMesh;
+        return cachedMesh;  // Already filtered, just return it
     }
     
-    // Cache is invalid, regenerate mesh
+    // Regenerate mesh
     resetStats();
     auto startTime = std::chrono::high_resolution_clock::now();
     
@@ -691,10 +686,12 @@ const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& vi
     Vector3 boundsMin = center - paddedSize * 0.5f - Vector3(overlapAmount, 0, overlapAmount);
     Vector3 boundsMax = center + paddedSize * 0.5f + Vector3(overlapAmount, noisePadding, overlapAmount);
     
-    // Note: If GPU is used, gpuCornerGrid will be filled by GPUPerlinBatch before this is called
-    // The useGPUCorners flag is set by setCornerGridFromGPU()
-    
-    auto triangles = generateMeshWithSpatialCulling(boundsMin, boundsMax, lod.cubeSize, lod.resolution, MarchingCubes::isoLevel);
+    std::vector<Triangle> triangles = generateMeshWithSpatialCulling(boundsMin, boundsMax, lod.cubeSize, lod.resolution, MarchingCubes::isoLevel);
+
+    // Filter ONCE during generation, before caching
+#ifdef CULL_FLOATERS
+    keepLargestComponent(triangles);  // Pass non-const, modify in place
+#endif
 
     if (MarchingCubes::useSmoothedNormals) {
         generateSmoothNormals(triangles);
@@ -706,14 +703,12 @@ const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& vi
     stats.trianglesGenerated = triangles.size();
     stats.totalMemory = getCacheSize() * 12;
     
+    // Cache the FILTERED mesh
     cachedMesh = std::move(triangles);
     meshCacheValid = true;
     lastResolution = lod.resolution;
     lastIsoValue = MarchingCubes::isoLevel;
     lastFieldType = MarchingCubes::field_type;
-    
-    // Reset GPU flag after use
-    useGPUCorners = false;
         
     return cachedMesh;
 }
@@ -930,15 +925,6 @@ void MarchingCubesObject::invalidateMeshCache() {
     meshCacheValid = false;
     cachedMesh.clear();
 }
-void MarchingCubesObject::setCornerGridFromGPU(const std::vector<float>& corners, 
-                                               int sizeX, int sizeY, int sizeZ) {
-    gpuCornerGrid = corners;
-    useGPUCorners = USE_GPU_CORNERS;
-}
-
-bool MarchingCubesObject::shouldUseGPU(int resolution) const {
-    return resolution >= GPUPerlinBatch::GPU_THRESHOLD;
-}
 // MarchingCubesScene implementation
 MarchingCubesScene::~MarchingCubesScene() {
     for (auto obj : objects) {
@@ -963,26 +949,24 @@ void MarchingCubesScene::addObject(Vector3 center, Vector3 size, std::string nam
     }
 }
 
+/*
 std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEach) {
     auto sceneStart = std::chrono::high_resolution_clock::now();
     
     std::vector<Triangle> allTriangles;
     
+    // More detailed tracking
     int cachedCount = 0;
     int regeneratedCount = 0;
-    int gpuCount = 0;
-    double cacheCheckTime = 0;
-    double triangleInsertTime = 0;
     double lodCalculationTime = 0;
+    double meshGenTime = 0;  // Time inside generateMesh
+    double triangleInsertTime = 0;
+    double otherTime = 0;  // Everything else
     
-    // Create GPU batch for high-res patches
-    GPUPerlinBatch gpuBatch;
-    std::vector<MarchingCubesObject*> gpuObjects;
-
-    // Stage 1: Collect GPU requests and process CPU patches
     for (auto obj : objects) {
-        auto objStart = std::chrono::high_resolution_clock::now();
+        auto iterStart = std::chrono::high_resolution_clock::now();
         
+        // LOD calculation
         auto lodStart = std::chrono::high_resolution_clock::now();
         LODParameters newLod = LODCalculator::calculateLOD(obj->getCenter(), obj->getSize(), viewpoint);
         auto lodEnd = std::chrono::high_resolution_clock::now();
@@ -990,63 +974,21 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
         
         bool wasCached = obj->meshCacheValid;
         
-        // Check if this object needs regeneration
-        bool lodChanged = (newLod.resolution != obj->lastResolution);
-        bool isoChanged = (MarchingCubes::isoLevel != obj->lastIsoValue);
-        bool fieldChanged = (MarchingCubes::field_type != obj->lastFieldType);
-        bool needsRegeneration = !wasCached || lodChanged || isoChanged || fieldChanged;
+        // generateMesh call
+        auto meshStart = std::chrono::high_resolution_clock::now();
+        const std::vector<Triangle>& objTriangles = obj->generateMesh(viewpoint);
+        auto meshEnd = std::chrono::high_resolution_clock::now();
+        meshGenTime += std::chrono::duration_cast<std::chrono::microseconds>(meshEnd - meshStart).count() / 1000.0;
         
-        if (!needsRegeneration) {
-            // Use cached mesh
+        if (wasCached && obj->meshCacheValid) {
             cachedCount++;
-            auto objEnd = std::chrono::high_resolution_clock::now();
-            cacheCheckTime += std::chrono::duration_cast<std::chrono::microseconds>(objEnd - objStart).count() / 1000.0;
-            
-            const std::vector<Triangle>& objTriangles = obj->generateMesh(viewpoint);
-            
-            auto insertStart = std::chrono::high_resolution_clock::now();
-            allTriangles.insert(allTriangles.end(), objTriangles.begin(), objTriangles.end());
-            auto insertEnd = std::chrono::high_resolution_clock::now();
-            triangleInsertTime += std::chrono::duration_cast<std::chrono::microseconds>(insertEnd - insertStart).count() / 1000.0;
-        } else if (obj->shouldUseGPU(newLod.resolution)) {
-            // High-res patch - add to GPU batch
-            float noisePadding = std::max(0.5f, newLod.cubeSize * 0.15f);
-            Vector3 paddedSize = obj->getSize() + Vector3(noisePadding, noisePadding, noisePadding);
-            
-            float overlapVoxels = 1.5f;
-            float overlapAmount = newLod.effectiveDetail * overlapVoxels;
-            
-            Vector3 boundsMin = obj->getCenter() - paddedSize * 0.5f - Vector3(overlapAmount, 0, overlapAmount);
-            Vector3 boundsMax = obj->getCenter() + paddedSize * 0.5f + Vector3(overlapAmount, noisePadding, overlapAmount);
-            
-            int gridSizeX = newLod.resolution + 1;
-            int gridSizeY = newLod.resolution + 1;
-            int gridSizeZ = newLod.resolution + 1;
-            
-            gpuBatch.addRequest(obj, boundsMin, boundsMax, gridSizeX, gridSizeY, gridSizeZ);
-            gpuObjects.push_back(obj);
-            gpuCount++;
-            regeneratedCount++;
         } else {
-            // Low-res patch - process on CPU immediately
             regeneratedCount++;
         }
-    }
-    
-    // Stage 2: Process GPU batch
-    if (!gpuBatch.empty()) {
-        gpuBatch.computeAll();
-    }
-    
-    // Stage 3: Generate meshes for GPU and remaining CPU patches
-    for (auto obj : objects) {
-        bool wasCached = obj->meshCacheValid;
         
-        // Skip if already processed (cached)
-        if (wasCached && !obj->useGPUCorners) continue;
-        
-        const std::vector<Triangle>& objTriangles = obj->generateMesh(viewpoint);
-        
+//#ifdef CULL_FLOATERS
+//        obj->keepLargestComponent(objTriangles);
+//#endif
 #ifdef PRINT_OBJ_STATS
         obj->printStats();
 #endif
@@ -1055,6 +997,14 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
         allTriangles.insert(allTriangles.end(), objTriangles.begin(), objTriangles.end());
         auto insertEnd = std::chrono::high_resolution_clock::now();
         triangleInsertTime += std::chrono::duration_cast<std::chrono::microseconds>(insertEnd - insertStart).count() / 1000.0;
+        
+        // Other overhead
+        auto iterEnd = std::chrono::high_resolution_clock::now();
+        double iterTotal = std::chrono::duration_cast<std::chrono::microseconds>(iterEnd - iterStart).count() / 1000.0;
+        double iterMeasured = std::chrono::duration_cast<std::chrono::microseconds>(lodEnd - lodStart).count() / 1000.0 +
+                             std::chrono::duration_cast<std::chrono::microseconds>(meshEnd - meshStart).count() / 1000.0 +
+                             std::chrono::duration_cast<std::chrono::microseconds>(insertEnd - insertStart).count() / 1000.0;
+        otherTime += (iterTotal - iterMeasured);
     }
     
     auto sceneEnd = std::chrono::high_resolution_clock::now();
@@ -1062,15 +1012,54 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
     
     std::cout << "\n=== Scene-Level Breakdown ===" << std::endl;
     std::cout << "Total patches: " << objects.size() << std::endl;
-    std::cout << "Cached: " << cachedCount << " patches, Regenerated: " << regeneratedCount 
-              << " (" << gpuCount << " GPU, " << (regeneratedCount - gpuCount) << " CPU)" << std::endl;
+    std::cout << "Cached: " << cachedCount << " patches, Regenerated: " << regeneratedCount << " patches" << std::endl;
     std::cout << "LOD calculations: " << lodCalculationTime << " ms" << std::endl;
+    std::cout << "generateMesh calls: " << meshGenTime << " ms (includes " << MarchingCubes::generationStats.totalCornerTime << " ms Perlin + " 
+              << MarchingCubes::generationStats.totalMCTime << " ms MC)" << std::endl;
     std::cout << "Triangle insertion: " << triangleInsertTime << " ms" << std::endl;
-    std::cout << "Total scene time: " << totalSceneTime << " ms" << std::endl;
+    std::cout << "Loop overhead: " << otherTime << " ms" << std::endl;
+    std::cout << "TOTAL: " << totalSceneTime << " ms" << std::endl;
+    
+    double check = lodCalculationTime + meshGenTime + triangleInsertTime + otherTime;
+    std::cout << "Verification (should equal total): " << check << " ms (diff: " << (totalSceneTime - check) << " ms)" << std::endl;
     
     return allTriangles;
 }
-
+*/
+std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEach) {
+    std::vector<Triangle> allTriangles;
+    
+    // Group patches by resolution
+    std::vector<MarchingCubesObject*> lowResPatches;   // res < 12
+    std::vector<MarchingCubesObject*> highResPatches;  // res >= 12
+    
+    for (auto obj : objects) {
+        LODParameters newLod = LODCalculator::calculateLOD(obj->getCenter(), obj->getSize(), viewpoint);
+        
+        if (newLod.resolution >= 12) {
+            highResPatches.push_back(obj);
+        } else {
+            lowResPatches.push_back(obj);
+        }
+    }
+    
+    std::cout << "Processing " << lowResPatches.size() << " low-res + " 
+              << highResPatches.size() << " high-res patches" << std::endl;
+    
+    // Process low-res first (better cache behavior)
+    for (auto obj : lowResPatches) {
+        const auto& triangles = obj->generateMesh(viewpoint);
+        allTriangles.insert(allTriangles.end(), triangles.begin(), triangles.end());
+    }
+    
+    // Then process high-res
+    for (auto obj : highResPatches) {
+        const auto& triangles = obj->generateMesh(viewpoint);
+        allTriangles.insert(allTriangles.end(), triangles.begin(), triangles.end());
+    }
+    
+    return allTriangles;
+}
 void MarchingCubesScene::saveScene(const std::string& filename, bool includeMarkers) {
     auto allTriangles = generateScene(false);
     
@@ -1308,127 +1297,3 @@ void MarchingCubesScene::updateTerrainIncremental(const Vector3& currentPos, flo
     generateTerrainPatches(currentPos, currentYaw, fovHorizontal, nearDist, farDist);
 }
 
-// Static member initialization
-ComputeShader* GPUPerlinBatch::s_computeShader = nullptr;
-GLuint GPUPerlinBatch::s_ssbo = 0;
-bool GPUPerlinBatch::s_initialized = false;
-
-GPUPerlinBatch::GPUPerlinBatch() : totalCorners(0) {}
-
-GPUPerlinBatch::~GPUPerlinBatch() {
-    clear();
-}
-
-bool GPUPerlinBatch::initialize() {
-    if (s_initialized) return true;
-    
-    // Create compute shader
-    s_computeShader = new ComputeShader();
-    if (!s_computeShader->loadFromFile("shaders/perlin.comp")) {
-        delete s_computeShader;
-        s_computeShader = nullptr;
-        return false;
-    }
-    
-    // Create SSBO (will be resized as needed)
-    glGenBuffers(1, &s_ssbo);
-    
-    s_initialized = true;
-    std::cout << "GPU Perlin batch system initialized" << std::endl;
-    return true;
-}
-
-void GPUPerlinBatch::cleanup() {
-    if (s_ssbo) {
-        glDeleteBuffers(1, &s_ssbo);
-        s_ssbo = 0;
-    }
-    
-    if (s_computeShader) {
-        delete s_computeShader;
-        s_computeShader = nullptr;
-    }
-    
-    s_initialized = false;
-}
-
-void GPUPerlinBatch::addRequest(MarchingCubesObject* obj, const Vector3& minBounds, 
-                                const Vector3& maxBounds, int gridSizeX, int gridSizeY, int gridSizeZ) {
-    GPUCornerRequest req;
-    req.object = obj;
-    req.minBounds = minBounds;
-    req.maxBounds = maxBounds;
-    req.gridSizeX = gridSizeX;
-    req.gridSizeY = gridSizeY;
-    req.gridSizeZ = gridSizeZ;
-    req.outputOffset = totalCorners;
-    
-    requests.push_back(req);
-    totalCorners += gridSizeX * gridSizeY * gridSizeZ;
-}
-
-void GPUPerlinBatch::computeAll() {
-    if (!s_initialized || requests.empty()) return;
-    
-    auto gpuStart = std::chrono::high_resolution_clock::now();
-    
-    // Allocate SSBO for all corner values
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, s_ssbo);
-    glBufferData(GL_SHADER_STORAGE_BUFFER, totalCorners * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
-    glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, s_ssbo);
-    
-    s_computeShader->use();
-    
-    // Process each request
-    for (const auto& req : requests) {
-        Vector3 size = req.maxBounds - req.minBounds;
-        float stepX = size.x / (req.gridSizeX - 1);
-        float stepY = size.y / (req.gridSizeY - 1);
-        float stepZ = size.z / (req.gridSizeZ - 1);
-        
-        // Set uniforms
-        float minBounds[3] = {req.minBounds.x, req.minBounds.y, req.minBounds.z};
-        float stepSize[3] = {stepX, stepY, stepZ};
-        int gridSize[3] = {req.gridSizeX, req.gridSizeY, req.gridSizeZ};
-        
-        s_computeShader->setUniform("minBounds", minBounds, 3);
-        s_computeShader->setUniform("stepSize", stepSize, 3);
-        
-        GLint gridLoc = glGetUniformLocation(s_computeShader->getProgram(), "gridSize");
-        glUniform3iv(gridLoc, 1, gridSize);
-        
-        // Dispatch compute shader
-        int groupsX = (req.gridSizeX + 7) / 8;
-        int groupsY = (req.gridSizeY + 7) / 8;
-        int groupsZ = (req.gridSizeZ + 7) / 8;
-        
-        s_computeShader->dispatch(groupsX, groupsY, groupsZ);
-    }
-    
-    s_computeShader->unuse();
-    
-    // Read back all results at once
-    std::vector<float> allCornerValues(totalCorners);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, s_ssbo);
-    glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, totalCorners * sizeof(float), allCornerValues.data());
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0);
-    
-    // Distribute results to objects
-    for (const auto& req : requests) {
-        int numCorners = req.gridSizeX * req.gridSizeY * req.gridSizeZ;
-        std::vector<float> cornerGrid(allCornerValues.begin() + req.outputOffset,
-                                      allCornerValues.begin() + req.outputOffset + numCorners);
-        req.object->setCornerGridFromGPU(cornerGrid, req.gridSizeX, req.gridSizeY, req.gridSizeZ);
-    }
-    
-    auto gpuEnd = std::chrono::high_resolution_clock::now();
-    double gpuTime = std::chrono::duration_cast<std::chrono::microseconds>(gpuEnd - gpuStart).count() / 1000.0;
-    
-    std::cout << "GPU batch: " << requests.size() << " patches, " << totalCorners 
-              << " corners in " << gpuTime << " ms" << std::endl;
-}
-
-void GPUPerlinBatch::clear() {
-    requests.clear();
-    totalCorners = 0;
-}

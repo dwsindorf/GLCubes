@@ -1,7 +1,9 @@
 #include "GLShaders.h"
+#include "GLShaders.h"
 #include <fstream>
-#include <sstream>
+#include <string>
 #include <iostream>
+
 
 //************************************************************
 // ShaderProgram Implementation
@@ -132,6 +134,21 @@ bool ShaderProgram::loadTexture(const std::string& name, const std::string& file
     return true;
 }
 
+//bool ShaderProgram::loadTexture(const std::string& name, const std::string& filename) {
+//    // For now, we'll use a simple texture loader
+//    // You'll need a library like stb_image or wxWidgets image loading
+//    
+//    std::cout << "Loading texture: " << filename << std::endl;
+//    
+//    // Placeholder - we'll implement actual loading next
+//    GLuint texID;
+//    glGenTextures(1, &texID);
+//    textures[name] = texID;
+//    
+//    std::cout << "Texture '" << name << "' loaded with ID " << texID << std::endl;
+//    return true;
+//}
+
 void ShaderProgram::bindTexture(const std::string& name, int textureUnit) {
     auto it = textures.find(name);
     if (it != textures.end()) {
@@ -139,82 +156,3 @@ void ShaderProgram::bindTexture(const std::string& name, int textureUnit) {
         glBindTexture(GL_TEXTURE_2D, it->second);
     }
 }
-
-ComputeShader::ComputeShader() : program(0), computeShader(0) {}
-
-ComputeShader::~ComputeShader() {
-    if (computeShader) glDeleteShader(computeShader);
-    if (program) glDeleteProgram(program);
-}
-
-bool ComputeShader::loadFromFile(const std::string& computePath) {
-    std::ifstream file(computePath);
-    if (!file.is_open()) {
-        std::cerr << "Failed to open compute shader: " << computePath << std::endl;
-        return false;
-    }
-    
-    std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    const char* src = source.c_str();
-    
-    computeShader = glCreateShader(GL_COMPUTE_SHADER);
-    glShaderSource(computeShader, 1, &src, nullptr);
-    glCompileShader(computeShader);
-    
-    GLint success;
-    glGetShaderiv(computeShader, GL_COMPILE_STATUS, &success);
-    if (!success) {
-        char log[512];
-        glGetShaderInfoLog(computeShader, 512, nullptr, log);
-        std::cerr << "Compute shader compilation failed:\n" << log << std::endl;
-        return false;
-    }
-    
-    program = glCreateProgram();
-    glAttachShader(program, computeShader);
-    glLinkProgram(program);
-    
-    glGetProgramiv(program, GL_LINK_STATUS, &success);
-    if (!success) {
-        char log[512];
-        glGetProgramInfoLog(program, 512, nullptr, log);
-        std::cerr << "Compute program linking failed:\n" << log << std::endl;
-        return false;
-    }
-    
-    std::cout << "Compute shader loaded successfully!" << std::endl;
-    return true;
-}
-
-void ComputeShader::use() {
-    glUseProgram(program);
-}
-
-void ComputeShader::unuse() {
-    glUseProgram(0);
-}
-
-void ComputeShader::setUniform(const std::string& name, float value) {
-    GLint loc = glGetUniformLocation(program, name.c_str());
-    if (loc >= 0) glUniform1f(loc, value);
-}
-
-void ComputeShader::setUniform(const std::string& name, int value) {
-    GLint loc = glGetUniformLocation(program, name.c_str());
-    if (loc >= 0) glUniform1i(loc, value);
-}
-
-void ComputeShader::setUniform(const std::string& name, const float* value, int count) {
-    GLint loc = glGetUniformLocation(program, name.c_str());
-    if (loc >= 0) {
-        if (count == 3) glUniform3fv(loc, 1, value);
-        else if (count == 16) glUniformMatrix4fv(loc, 1, GL_FALSE, value);
-    }
-}
-
-void ComputeShader::dispatch(int x, int y, int z) {
-	 glDispatchCompute(x, y, z);
-	 glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-
-}
-

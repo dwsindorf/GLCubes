@@ -1,21 +1,7 @@
 #ifndef MARCHINGCUBES_H
 #define MARCHINGCUBES_H
 
-// OpenGL types needed for GLuint
-#ifdef _WIN32
-#define GLEW_STATIC
-#include <GL/glew.h>
-#endif
-
-#ifdef __APPLE__
-#include <OpenGL/gl3.h>
-#else
-#include <GL/gl.h>
-#endif
-
 #include "Vector3.h"
-#include "PerlinNoise.h"
-#include "GLShaders.h"
 #include <vector>
 #include <functional>
 #include <iostream>
@@ -23,6 +9,7 @@
 #include <unordered_map>
 #include <string>
 #include <stack>
+#include "PerlinNoise.h"
 #include <chrono>
 #include <cmath>
 #include <map>
@@ -98,45 +85,6 @@ struct GenerationStats {
 #endif
     }
 };
-
-// Forward declaration
-class ComputeShader;
-
-// GPU batch request structure
-struct GPUCornerRequest {
-    MarchingCubesObject* object;
-    Vector3 minBounds;
-    Vector3 maxBounds;
-    int gridSizeX, gridSizeY, gridSizeZ;
-    int outputOffset;  // Where in GPU buffer to write
-};
-
-class GPUPerlinBatch {
-private:
-    static ComputeShader* s_computeShader;
-    static GLuint s_ssbo;
-    static bool s_initialized;
-    
-    std::vector<GPUCornerRequest> requests;
-    int totalCorners;
-    
-public:
-    static const int GPU_THRESHOLD = 12;  // Use GPU for resolution >= 12
-    
-    GPUPerlinBatch();
-    ~GPUPerlinBatch();
-    
-    static bool initialize();
-    static void cleanup();
-    
-    void addRequest(MarchingCubesObject* obj, const Vector3& minBounds, const Vector3& maxBounds,
-                   int gridSizeX, int gridSizeY, int gridSizeZ);
-    void computeAll();
-    void clear();
-    
-    bool empty() const { return requests.empty(); }
-    int getRequestCount() const { return requests.size(); }
-};
 class MarchingCubes {
 protected:
     static const int edgeTable[256];
@@ -188,10 +136,9 @@ public:
     static void setField(FieldType);
     static void printAggregateMemoryUsage();
 
-    std::vector<Triangle> generateMesh(float minX, float maxX, float minY, float maxY, float minZ, float maxZ,
+    std::vector<Triangle> generateMesh(MarchingCubesObject&, float minX, float maxX, float minY, float maxY, float minZ, float maxZ,
                                       int resolutionX, int resolutionY, int resolutionZ, float cubesize, 
-                                      float isolevel = 0.0f,
-                                      const std::vector<float>* gpuCornerGrid = nullptr);  // Add this parameter
+                                      float isolevel = 0.0f);
 };
 
 class LODParameters {
@@ -229,6 +176,9 @@ private:
     FastVertexCache cache;
     
     std::vector<Triangle> cachedMesh;
+	int lastResolution;
+	float lastIsoValue;
+    MarchingCubes::FieldType lastFieldType;
 
     struct ObjectStats {
         int totalMemory = 0;
@@ -246,8 +196,6 @@ private:
         int runtime = 0;
         int savetime = 0;
     };
-    
-    std::vector<float> gpuCornerGrid;
     std::vector<Cube> subdivideVolume(const Vector3& boundsMin, const Vector3& boundsMax, float cubeSize);
     std::vector<Cube> cullEmptyCubes(const std::vector<Cube>& cubes, float isolevel);
     bool cubeIntersectsSurface(const Cube& cube, float isolevel);
@@ -258,23 +206,14 @@ public:
     ObjectStats stats;
     LODParameters lod;
 	bool meshCacheValid;
-    bool useGPUCorners;
-	int lastResolution;
-	float lastIsoValue;
-    MarchingCubes::FieldType lastFieldType;
 
-   // MarchingCubesObject(Vector3 pos, Vector3 sz, std::string nm);
-    MarchingCubesObject::MarchingCubesObject(Vector3 pos, Vector3 sz, std::string nm) 
-        : center(pos), size(sz), name(nm), 
-          meshCacheValid(false), lastResolution(-1), 
-          lastIsoValue(0.0f), lastFieldType(MarchingCubes::INIT),
-          useGPUCorners(false) {}  // Add this
-    
+    MarchingCubesObject(Vector3 pos, Vector3 sz, std::string nm);
     ~MarchingCubesObject(); 
     std::string getName() const;
     size_t getCacheSize() const;
     Vector3 getCenter() const;
     Vector3 getSize() const;
+    //std::vector<Triangle> generateMesh(const Vector3& viewpoint);
     const std::vector<Triangle>& generateMesh(const Vector3& viewpoint);
     void keepLargestComponent(std::vector<Triangle>& triangles);
     void floodFillComponent(size_t startTriangle, std::vector<Triangle>& triangles,
@@ -286,8 +225,6 @@ public:
     void resetStats();
     void clearCache();
     void invalidateMeshCache();
-    void setCornerGridFromGPU(const std::vector<float>& corners, int sizeX, int sizeY, int sizeZ);
-    bool shouldUseGPU(int resolution) const;
 
 };
 
