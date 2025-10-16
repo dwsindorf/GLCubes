@@ -949,7 +949,7 @@ void MarchingCubesScene::addObject(Vector3 center, Vector3 size, std::string nam
     }
 }
 
-/*
+
 std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEach) {
     auto sceneStart = std::chrono::high_resolution_clock::now();
     
@@ -985,11 +985,7 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
         } else {
             regeneratedCount++;
         }
-        
-//#ifdef CULL_FLOATERS
-//        obj->keepLargestComponent(objTriangles);
-//#endif
-#ifdef PRINT_OBJ_STATS
+ #ifdef PRINT_OBJ_STATS
         obj->printStats();
 #endif
 
@@ -1025,41 +1021,8 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
     
     return allTriangles;
 }
-*/
-std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEach) {
-    std::vector<Triangle> allTriangles;
-    
-    // Group patches by resolution
-    std::vector<MarchingCubesObject*> lowResPatches;   // res < 12
-    std::vector<MarchingCubesObject*> highResPatches;  // res >= 12
-    
-    for (auto obj : objects) {
-        LODParameters newLod = LODCalculator::calculateLOD(obj->getCenter(), obj->getSize(), viewpoint);
-        
-        if (newLod.resolution >= 12) {
-            highResPatches.push_back(obj);
-        } else {
-            lowResPatches.push_back(obj);
-        }
-    }
-    
-    std::cout << "Processing " << lowResPatches.size() << " low-res + " 
-              << highResPatches.size() << " high-res patches" << std::endl;
-    
-    // Process low-res first (better cache behavior)
-    for (auto obj : lowResPatches) {
-        const auto& triangles = obj->generateMesh(viewpoint);
-        allTriangles.insert(allTriangles.end(), triangles.begin(), triangles.end());
-    }
-    
-    // Then process high-res
-    for (auto obj : highResPatches) {
-        const auto& triangles = obj->generateMesh(viewpoint);
-        allTriangles.insert(allTriangles.end(), triangles.begin(), triangles.end());
-    }
-    
-    return allTriangles;
-}
+
+
 void MarchingCubesScene::saveScene(const std::string& filename, bool includeMarkers) {
     auto allTriangles = generateScene(false);
     
