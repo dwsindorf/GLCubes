@@ -12,9 +12,9 @@
 
 static uint64_t hashVertex(const Vector3& v) {
     float snap = 0.001f;
-    int ix = (int)(round(v.x / snap) * 1000);
-    int iy = (int)(round(v.y / snap) * 1000); 
-    int iz = (int)(round(v.z / snap) * 1000);
+    int ix = (int)(round(v.x / snap) /snap);
+    int iy = (int)(round(v.y / snap) /snap); 
+    int iz = (int)(round(v.z / snap) /snap);
     uint64_t key = ((uint64_t)(ix & 0x1FFFFF) << 42) |
                    ((uint64_t)(iy & 0x1FFFFF) << 21) |
                    ((uint64_t)(iz & 0x1FFFFF));
@@ -116,6 +116,7 @@ MarchingCubes::FieldType MarchingCubes::field_type = MarchingCubes::TERRAIN;
 MarchingCubes::SceneType MarchingCubes::scene_type = MarchingCubes::TERRAIN_GRID;
 Vector3 MarchingCubes::currentObjectCenter;
 bool MarchingCubes::useSmoothedNormals = false;
+bool MarchingCubes::cullFloaters = true;
 float MarchingCubes::baseResolution = 8.0f;
 float MarchingCubes::isoLevel = 0.0f;
 GenerationStats MarchingCubes::generationStats;
@@ -587,7 +588,8 @@ const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& vi
     auto triangles = generateMeshWithSpatialCulling(boundsMin, boundsMax, lod.cubeSize, lod.resolution, MarchingCubes::isoLevel);
 
 #ifdef CULL_FLOATERS
-    keepLargestComponent(triangles);
+    if(MarchingCubes::cullFloaters)
+    	keepLargestComponent(triangles);
 #endif
 
     if (MarchingCubes::useSmoothedNormals) {
@@ -609,7 +611,10 @@ const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& vi
     return cachedMesh;
 }
 void MarchingCubesObject::keepLargestComponent(std::vector<Triangle>& triangles) {
-    if (triangles.empty()) return;
+	//std::cout<<"culling floaters"<<std::endl;
+
+    if (triangles.empty()) 
+    	return;
 
     std::unordered_map<uint64_t, std::vector<size_t>> vertexToTriangles;
     for (size_t i = 0; i < triangles.size(); i++) {
@@ -841,7 +846,7 @@ void MarchingCubesScene::addObject(Vector3 center, Vector3 size, std::string nam
     }
 }
 
-std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEach) {
+std::vector<Triangle> MarchingCubesScene::generateScene() {
     auto sceneStart = std::chrono::high_resolution_clock::now();
     
     std::vector<Triangle> allTriangles;
@@ -885,7 +890,6 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
             auto insertEnd = std::chrono::high_resolution_clock::now();
             triangleInsertTime += std::chrono::duration_cast<std::chrono::microseconds>(insertEnd - insertStart).count() / 1000.0;
         }
-
 		else {
             regeneratedCount++;
         }
@@ -925,7 +929,7 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
 }
 
 void MarchingCubesScene::saveScene(const std::string& filename, bool includeMarkers) {
-    auto allTriangles = generateScene(false);
+    auto allTriangles = generateScene();
     
     FILE* file = fopen(filename.c_str(), "w");
     if (!file) {
@@ -1167,4 +1171,10 @@ void MarchingCubesScene::updateTerrainIncremental(const Vector3& currentPos, flo
      
     // Regenerate patches with new pitch
     generateTerrainPatches(currentPos, currentYaw, currentPitch, fovHorizontal, nearDist, farDist);
+}
+
+void MarchingCubesScene::invalidate(){
+	 for (auto obj : objects) {
+	    obj->invalidateMeshCache();
+	 }
 }

@@ -50,6 +50,7 @@ class MainFrame : public wxFrame
     wxCheckBox *m_wireframe;
     wxCheckBox *m_lighting;
     wxCheckBox *m_smoothNormals;
+    wxCheckBox *m_cullFloaters;
     wxButton *m_start;
     wxButton *m_generateMesh;
     wxButton *m_saveOBJ;
@@ -73,6 +74,7 @@ public:
     void OnTimer(wxTimerEvent& event);
     void OnStart(wxCommandEvent& event);
     void OnWireframe(wxCommandEvent& event);
+    void OnCullFloaters(wxCommandEvent& event);
     void OnLighting(wxCommandEvent& event);
     void OnSmoothNormals(wxCommandEvent& event);
     void OnGenerateMesh(wxCommandEvent& event);
@@ -82,6 +84,7 @@ public:
     void OnSceneType(wxCommandEvent& event);
     
     void OnUpdateWireframe(wxUpdateUIEvent& event);
+    void OnUpdateCullFloaters(wxUpdateUIEvent& event);
     void OnUpdateLighting(wxUpdateUIEvent& event);
     void OnUpdateSmoothNormals(wxUpdateUIEvent& event);
 
@@ -225,6 +228,7 @@ class GLCanvas : public wxGLCanvas
     bool m_wireframe;
     bool m_lighting;
     bool m_smoothNormals;
+    bool m_cullFloaters;
     
     // Performance tracking
     wxStopWatch m_stopwatch;
@@ -249,7 +253,7 @@ class GLCanvas : public wxGLCanvas
     Vector3 m_objectCenter;
     Vector3 m_objectSize;
 
-     bool m_useShaders;
+    bool m_useShaders;
 
     bool m_useTriplanar;
     GLuint m_texture;
@@ -307,11 +311,13 @@ public:
     
     // Rendering options
     void SetWireframe(bool wireframe);
+    void SetCullFloaters(bool cullfloaters);
     void SetLighting(bool lighting);
     void SetSmoothNormals(bool smooth);
     bool IsWireframe() const { return m_wireframe; }
     bool IsLighting() const { return m_lighting; }
     bool IsSmoothNormals() const { return m_smoothNormals; }
+    bool CullFloaters() const { return m_cullFloaters; }
     
     // MarchingCubes controls
     void SetFieldType(MarchingCubes::FieldType type);
@@ -351,6 +357,7 @@ enum
     ID_ISO_VALUE,
     ID_RESOLUTION,
 	ID_SCENE_TYPE,
+	ID_CULL_FLOATERS,
     TIMER_ID
 };
 

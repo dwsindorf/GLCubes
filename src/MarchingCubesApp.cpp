@@ -274,6 +274,7 @@ IMPLEMENT_APP(MarchingCubesApp)
 //************************************************************
 // MainFrame Implementation
 //************************************************************
+
 BEGIN_EVENT_TABLE(MainFrame, wxFrame)
     EVT_MENU(wxID_EXIT, MainFrame::OnExit)
     EVT_TIMER(TIMER_ID, MainFrame::OnTimer)
@@ -281,12 +282,14 @@ BEGIN_EVENT_TABLE(MainFrame, wxFrame)
     EVT_BUTTON(ID_GENERATE_MESH, MainFrame::OnGenerateMesh)
     EVT_BUTTON(ID_SAVE_OBJ, MainFrame::OnSaveOBJ)
     EVT_CHECKBOX(ID_WIREFRAME, MainFrame::OnWireframe)
+	EVT_CHECKBOX(ID_CULL_FLOATERS, MainFrame::OnCullFloaters)
     EVT_CHECKBOX(ID_LIGHTING, MainFrame::OnLighting)
     EVT_CHECKBOX(ID_SMOOTH_NORMALS, MainFrame::OnSmoothNormals)
     EVT_CHOICE(ID_FIELD_TYPE, MainFrame::OnFieldType)
 	EVT_CHOICE(ID_SCENE_TYPE, MainFrame::OnSceneType)
 	EVT_CHOICE(ID_RESOLUTION, MainFrame::OnResolution)
     EVT_UPDATE_UI(ID_WIREFRAME, MainFrame::OnUpdateWireframe)
+	EVT_UPDATE_UI(ID_CULL_FLOATERS, MainFrame::OnUpdateCullFloaters)
     EVT_UPDATE_UI(ID_LIGHTING, MainFrame::OnUpdateLighting)
     EVT_UPDATE_UI(ID_SMOOTH_NORMALS, MainFrame::OnUpdateSmoothNormals)
 	EVT_COMMAND_SCROLL_THUMBTRACK(ID_ISO_VALUE, MainFrame::OnIsoValueChange)
@@ -387,7 +390,7 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
         wxDefaultPosition, wxSize(100, 25));
 
     m_isoValueText = new wxStaticText(this, -1, _T("0.00"), 
-        wxDefaultPosition, wxSize(40, 25), wxALIGN_RIGHT);
+        wxDefaultPosition, wxSize(40, 25), wxALIGN_LEFT);
         
     // Resolution control
     wxStaticText *resLabel = new wxStaticText(this, -1, _T("Detail:"));
@@ -398,6 +401,10 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     m_resolution->Append(_T("High"));
     m_resolution->Append(_T("Very High"));
     m_resolution->SetSelection(1);
+    
+    m_cullFloaters = new wxCheckBox(this, ID_CULL_FLOATERS, _T("Cull Floaters"), 
+        wxDefaultPosition, wxSize(100, 25));
+
     
     // Generate and save buttons
     m_generateMesh = new wxButton(this, ID_GENERATE_MESH, _T("Generate"), 
@@ -415,6 +422,7 @@ MainFrame::MainFrame(wxFrame *frame, const wxString& title, const wxPoint& pos,
     mcRowSizer->Add(m_isoValueText, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->Add(resLabel, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->Add(m_resolution, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
+    mcRowSizer->Add(m_cullFloaters, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->AddStretchSpacer();
     mcRowSizer->Add(m_generateMesh, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
     mcRowSizer->Add(m_saveOBJ, 0, wxALIGN_CENTER_VERTICAL | wxALL, 3);
@@ -487,6 +495,12 @@ void MainFrame::OnSaveOBJ(wxCommandEvent& event)
     }
 }
 
+void MainFrame::OnCullFloaters(wxCommandEvent &event) {
+	m_canvas->SetCullFloaters(event.IsChecked());
+	m_canvas->SetFocus();
+	m_canvas->Refresh();
+}
+
 void MainFrame::OnWireframe(wxCommandEvent& event)
 {
     m_canvas->SetWireframe(event.IsChecked());
@@ -552,6 +566,11 @@ void MainFrame::OnResolution(wxCommandEvent& event)
         m_canvas->SetResolution(resolutionValues[selection]);
     }
     m_canvas->SetFocus();
+}
+
+void MainFrame::OnUpdateCullFloaters(wxUpdateUIEvent& event)
+{
+    event.Check(m_canvas->CullFloaters());
 }
 
 void MainFrame::OnUpdateWireframe(wxUpdateUIEvent& event)
@@ -637,6 +656,7 @@ GLCanvas::GLCanvas(wxWindow *parent, wxWindowID id, const wxPoint& pos,
     
     // Initialize rendering options
     m_wireframe = false;
+    m_cullFloaters=true;
     m_lighting = true;
     m_smoothNormals = false;
     
@@ -1006,6 +1026,15 @@ void GLCanvas::Reset()
     m_stopwatch.Start();
 }
 
+void GLCanvas::SetCullFloaters(bool cullfloaters)
+{
+	std::cout<<"cull floaters="<<cullfloaters<<std::endl;
+	m_cullFloaters = cullfloaters;
+	if (m_scene){
+		m_scene->invalidate();
+ 	}
+	RebuildScene();
+}
 void GLCanvas::SetWireframe(bool wireframe)
 {
     m_wireframe = wireframe;
@@ -1038,9 +1067,7 @@ void GLCanvas::SetFieldType(MarchingCubes::FieldType type)
     
     // Invalidate all patch caches
     if (m_scene) {
-        for (auto obj : m_scene->objects) {
-            obj->invalidateMeshCache();
-        }
+		m_scene->invalidate();
     }
 }
 
@@ -1051,9 +1078,7 @@ void GLCanvas::SetIsoValue(float value)
     
     // Invalidate all patch caches
     if (m_scene) {
-        for (auto obj : m_scene->objects) {
-            obj->invalidateMeshCache();
-        }
+		m_scene->invalidate();
     }
     
     RebuildScene();
@@ -1063,6 +1088,10 @@ void GLCanvas::SetResolution(int resolution)
     m_baseResolution = (float)resolution;
     MarchingCubes::baseResolution = m_baseResolution;
     
+    if (m_scene) {
+		m_scene->invalidate();
+    }
+
     if (m_type == MarchingCubes::TERRAIN_GRID
             && MarchingCubes::field_type == MarchingCubes::TERRAIN) {
         LODCalculator::s_terrainDetailScale = 0.5f + (resolution - 2) / 30.0f * 1.5f;
@@ -1073,15 +1102,16 @@ void GLCanvas::SetResolution(int resolution)
             LODCalculator::resetStats();
             MarchingCubes::generationStats.reset();
             
+            // Force regeneration of all patches with new detail level
             m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw, m_fpsPitch,
-                                                         m_lastTerrainPosition, m_lastTerrainYaw, m_lastTerrainPitch,
-                                                         LODCalculator::s_fovHorizontal,
-                                                         LODCalculator::s_nearDist,
-                                                         LODCalculator::s_farDist);
+                                             m_lastTerrainPosition, m_lastTerrainYaw, m_lastTerrainPitch,
+                                             LODCalculator::s_fovHorizontal,
+                                             LODCalculator::s_nearDist,
+                                             LODCalculator::s_farDist);
             
             int patchCount = m_scene->getObjectNames().size();
             if (patchCount > 0) {
-                auto mcTriangles = m_scene->generateScene(false);
+                auto mcTriangles = m_scene->generateScene();
                 ConvertMarchingCubesTriangles(mcTriangles);
                 MakeDisplayList();
                 LODCalculator::printStats(patchCount);
@@ -1095,9 +1125,11 @@ void GLCanvas::SetResolution(int resolution)
     
     RebuildScene();
 }
-
 void GLCanvas::GenerateMarchingCubesMesh()
 {
+	if (m_scene) {
+		m_scene->invalidate();
+	}
     MakeDisplayList();
     Refresh();
 }
@@ -1144,7 +1176,7 @@ void GLCanvas::RebuildScene()
         std::cout<<"MODE=ORBITAL"<<std::endl;
         m_cameraMode = ORBITAL;
     }
-        
+    MarchingCubes::cullFloaters = m_cullFloaters;      
     switch(m_type) {
         case MarchingCubes::SINGLE_OBJECT:
             std::cout<<"Single Object"<<std::endl;
@@ -1180,13 +1212,13 @@ void GLCanvas::CreateSingleObjectScene()
 	
     MarchingCubes::setField(m_fieldType);
     MarchingCubes::useSmoothedNormals = m_smoothNormals;
-    
+      
     m_scene.reset(new MarchingCubesScene());
     m_scene->setViewpoint(Vector3(0, 0, 12));
     
     m_scene->addObject(Vector3(0, 0, -2), Vector3(4, 4, 4), "main_object");
     
-    auto mcTriangles = m_scene->generateScene(false);
+    auto mcTriangles = m_scene->generateScene();
     ConvertMarchingCubesTriangles(mcTriangles);
 }
 
@@ -1208,7 +1240,7 @@ void GLCanvas::CreateMultiObjectScene()
     m_scene->addObject(Vector3(6, 2, -14), Vector3(3, 3, 3), "very_far_right");
     m_scene->addObject(Vector3(-6, -2, -18), Vector3(4, 4, 4), "distant");
     
-    auto mcTriangles = m_scene->generateScene(false);
+    auto mcTriangles = m_scene->generateScene();
     ConvertMarchingCubesTriangles(mcTriangles);
 }
 
@@ -1234,7 +1266,7 @@ void GLCanvas::CreateGridScene()
         }
     }
     
-    auto mcTriangles = m_scene->generateScene(false);
+    auto mcTriangles = m_scene->generateScene();
     ConvertMarchingCubesTriangles(mcTriangles);
 }
 
@@ -1271,7 +1303,7 @@ void GLCanvas::CreateCustomScene()
     m_lastTerrainPosition = m_fpsPosition;
     
     // Stage 2: Mesh generation
-    auto mcTriangles = m_scene->generateScene(false);
+    auto mcTriangles = m_scene->generateScene();
     ConvertMarchingCubesTriangles(mcTriangles);
     
     auto t3 = std::chrono::high_resolution_clock::now();
@@ -1584,7 +1616,7 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
             
             int patchCount = m_scene->getObjectNames().size();
             if (patchCount > 0) {
-                auto mcTriangles = m_scene->generateScene(false);
+                auto mcTriangles = m_scene->generateScene();
                 
                 // Check if scene actually changed
                     std::vector<std::string> currentPatches = m_scene->getObjectNames();
@@ -1787,7 +1819,7 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
 		
 		int patchCount = m_scene->getObjectNames().size();
 		if (patchCount > 0) {
-			auto mcTriangles = m_scene->generateScene(false);
+			auto mcTriangles = m_scene->generateScene();
 
 			// Check if scene actually changed
 			std::vector<std::string> currentPatches = m_scene->getObjectNames();

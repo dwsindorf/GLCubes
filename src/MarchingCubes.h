@@ -109,6 +109,7 @@ public:
 
     static SurfaceFunction field;
     static bool useSmoothedNormals;
+    static bool cullFloaters;
     static float baseResolution;
     static void setField(FieldType);
 
@@ -227,13 +228,15 @@ private:
     
 public:
     std::vector<MarchingCubesObject*> objects;
-    MarchingCubesScene() : m_totalSceneMemory(0) {}
+    MarchingCubesScene() : m_totalSceneMemory(0){}
     ~MarchingCubesScene();
+    
+    void invalidate();
    
     void setViewpoint(Vector3 vp);
     Vector3 getViewpoint() const;
     void addObject(Vector3 center, Vector3 size, std::string name);
-    std::vector<Triangle> generateScene(bool clearCachesAfterEach = true);
+    std::vector<Triangle> generateScene();
     void saveScene(const std::string& filename, bool includeMarkers = true);
     ScenePerformanceStats getPerformanceStats();
     void removeObject(const std::string &name);
