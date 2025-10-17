@@ -188,8 +188,7 @@ private:
     std::string name;
     FastVertexCache cache;
     
-    std::vector<Triangle> cachedMesh;
-
+ 
     struct ObjectStats {
         int totalMemory = 0;
         int totalCubes = 0;
@@ -219,8 +218,8 @@ public:
 	int lastResolution;
 	float lastIsoValue;
     MarchingCubes::FieldType lastFieldType;
+    std::vector<Triangle> cachedMesh;
 
-   // MarchingCubesObject(Vector3 pos, Vector3 sz, std::string nm);
     MarchingCubesObject::MarchingCubesObject(Vector3 pos, Vector3 sz, std::string nm) 
         : center(pos), size(sz), name(nm), 
           meshCacheValid(false), lastResolution(-1), 
@@ -279,14 +278,12 @@ public:
     void removeObject(const std::string &name);
     bool hasObject(const std::string &name) const;
     std::vector<std::string> getObjectNames() const;
-    void generateTerrainPatches(const Vector3& viewPosition, float yaw,
-                                    float fovHorizontal, float nearDist, 
-                                    float farDist);
-    void updateTerrainIncremental(const Vector3& currentPos, float currentYaw,
-                                      const Vector3& lastPos, float lastYaw,
-                                      float fovHorizontal, float nearDist,
-                                      float farDist);
+    void generateTerrainPatches(const Vector3& viewPosition, float yaw, float pitch,
+                               float fovHorizontal, float nearDist, float farDist);
 
+    void updateTerrainIncremental(const Vector3& currentPos, float currentYaw, float currentPitch,
+                                  const Vector3& lastPos, float lastYaw, float lastPitch,
+                                  float fovHorizontal, float nearDist, float farDist);
 };
 
 #endif

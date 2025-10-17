@@ -1073,11 +1073,11 @@ void GLCanvas::SetResolution(int resolution)
             LODCalculator::resetStats();
             MarchingCubes::generationStats.reset();
             
-            m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw,
-                                             m_lastTerrainPosition, m_lastTerrainYaw,
-                                             LODCalculator::s_fovHorizontal,
-                                             LODCalculator::s_nearDist,
-                                             LODCalculator::s_farDist);
+            m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw, m_fpsPitch,
+                                                         m_lastTerrainPosition, m_lastTerrainYaw, m_lastTerrainPitch,
+                                                         LODCalculator::s_fovHorizontal,
+                                                         LODCalculator::s_nearDist,
+                                                         LODCalculator::s_farDist);
             
             int patchCount = m_scene->getObjectNames().size();
             if (patchCount > 0) {
@@ -1258,7 +1258,7 @@ void GLCanvas::CreateCustomScene()
     
     LODCalculator::resetStats();
     MarchingCubes::generationStats.reset();
-    m_scene->generateTerrainPatches(m_fpsPosition, m_fpsYaw,
+    m_scene->generateTerrainPatches(m_fpsPosition, m_fpsYaw, m_fpsPitch,
                                     LODCalculator::s_fovHorizontal,
                                     LODCalculator::s_nearDist,
                                     LODCalculator::s_farDist);
@@ -1267,6 +1267,7 @@ void GLCanvas::CreateCustomScene()
     double patchTime = std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count() / 1e6;
     
     m_lastTerrainYaw = m_fpsYaw;
+    m_lastTerrainPitch = m_fpsPitch;
     m_lastTerrainPosition = m_fpsPosition;
     
     // Stage 2: Mesh generation
@@ -1572,8 +1573,8 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
             LODCalculator::resetStats();
             MarchingCubes::generationStats.reset();
             
-            m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw,
-                                             m_lastTerrainPosition, m_lastTerrainYaw,
+            m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw, m_fpsPitch,
+                                             m_lastTerrainPosition, m_lastTerrainYaw, m_lastTerrainPitch,
                                              LODCalculator::s_fovHorizontal,
                                              LODCalculator::s_nearDist,
                                              LODCalculator::s_farDist);
@@ -1613,6 +1614,7 @@ void GLCanvas::OnMouseUp(wxMouseEvent& event)
             }
             
             m_lastTerrainYaw = m_fpsYaw;
+            m_lastTerrainPitch = m_fpsPitch;
             m_lastTerrainPosition = m_fpsPosition;
             
             auto beforeRefresh = std::chrono::high_resolution_clock::now();
@@ -1668,9 +1670,14 @@ void GLCanvas::OnMouseMove(wxMouseEvent& event)
             m_viewRotX += thetaX;
             m_viewRotY += thetaY;
         } else {
-            m_fpsYaw += dx * 0.3f;
-            m_fpsPitch += dy * 0.3f;
-            m_fpsPitch = std::max(-89.0f, std::min(89.0f, m_fpsPitch));
+        	m_fpsYaw += dx * 0.3f;
+			m_fpsPitch += dy * 0.3f;
+			
+			// NORMALIZE YAW to 0-360 range
+			while (m_fpsYaw >= 360.0f) m_fpsYaw -= 360.0f;
+			while (m_fpsYaw < 0.0f) m_fpsYaw += 360.0f;
+			
+			m_fpsPitch = std::max(-89.0f, std::min(89.0f, m_fpsPitch));
         }
         
         m_prevMouseX = x;
@@ -1769,11 +1776,11 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
 		LODCalculator::resetStats();
 		MarchingCubes::generationStats.reset();
 		
-		m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw,
-										 m_lastTerrainPosition, m_lastTerrainYaw,
-										 LODCalculator::s_fovHorizontal,
-										 LODCalculator::s_nearDist,
-										 LODCalculator::s_farDist);
+		m_scene->updateTerrainIncremental(m_fpsPosition, m_fpsYaw, m_fpsPitch,
+		                                 m_lastTerrainPosition, m_lastTerrainYaw, m_lastTerrainPitch,
+		                                 LODCalculator::s_fovHorizontal,
+		                                 LODCalculator::s_nearDist,
+		                                 LODCalculator::s_farDist);
 		
 		auto t2 = std::chrono::high_resolution_clock::now();
 		double patchTime = std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count() / 1e6;
@@ -1784,8 +1791,7 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
 
 			// Check if scene actually changed
 			std::vector<std::string> currentPatches = m_scene->getObjectNames();
-			bool sceneChanged = (currentPatches != m_lastPatchList)
-					|| (mcTriangles.size() != m_lastVBOTriangleCount);
+			bool sceneChanged = (currentPatches != m_lastPatchList)|| (mcTriangles.size() != m_lastVBOTriangleCount);
 			if (sceneChanged) {
 
 				ConvertMarchingCubesTriangles(mcTriangles);
@@ -1809,8 +1815,9 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
 				LODCalculator::printStats(patchCount);
 				MarchingCubes::generationStats.print();
 			} else
-				std::cout << "VBO reused (no changes)" << std::endl;
+				std::cout << "VBO reused (no changes)" << std::endl;		
 		}
+
 		
 		m_lastTerrainPosition = m_fpsPosition;
 		
@@ -1823,4 +1830,3 @@ void GLCanvas::OnKeyDown(wxKeyEvent& event)
     }
 }
 
-// END OF PART 4 - END OF FILE

@@ -6,7 +6,6 @@
 //#define PRINT_LOD_STATS
 //#define PRINT_OBJ_STATS
 //#define SHOW_CULL_TIMING 
-//#define USE_CACHE  // Enable to use cache (currently slower than direct calls)
 //#define TEST
 #define ADD_FLOOR
 // Cube constructor
@@ -587,8 +586,11 @@ bool MarchingCubesObject::cubeIntersectsSurface(const Cube& cube, float isolevel
     float tolerance = cube.size * 0.5f;
     bool hasInside = false, hasOutside = false;
     
+    // Call field function directly - no cache!
+    SurfaceFunction surface = MarchingCubes::field;
+    
     for (int i = 0; i < 8; i++) {
-        float value = cache.getValue(corners[i].x, corners[i].y, corners[i].z);
+        float value = surface(corners[i].x, corners[i].y, corners[i].z);  // ← DIRECT CALL
         if (value < isolevel + tolerance) hasInside = true;
         if (value >= isolevel - tolerance) hasOutside = true;
     }
@@ -649,19 +651,20 @@ const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& vi
     bool lodChanged = (newLod.resolution != lastResolution);
     bool isoChanged = (MarchingCubes::isoLevel != lastIsoValue);
     bool fieldChanged = (MarchingCubes::field_type != lastFieldType);
-    
-    if (meshCacheValid && !lodChanged && !isoChanged && !fieldChanged) {
-        MarchingCubes::lastCacheStats.reset();
-        return cachedMesh;
-    }
-    
+    bool neverGenerated = cachedMesh.empty();
+        
+	// ADD neverGenerated to the condition
+	if (meshCacheValid && !lodChanged && !isoChanged && !fieldChanged && !neverGenerated) {
+		MarchingCubes::lastCacheStats.reset();
+		return cachedMesh;
+	}    
     // Cache is invalid, regenerate mesh
     resetStats();
     auto startTime = std::chrono::high_resolution_clock::now();
     
     cache.scalarField = MarchingCubes::field;
-    MarchingCubes::activeCachePtr = &cache;
-    MarchingCubes::currentObjectCenter = center;
+    //MarchingCubes::activeCachePtr = &cache;
+    //MarchingCubes::currentObjectCenter = center;
 
     lod = newLod;
     
@@ -670,6 +673,9 @@ const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& vi
     
     float overlapVoxels = 1.5f;
     float overlapAmount = lod.effectiveDetail * overlapVoxels;
+
+    float minOverlap = lod.cubeSize * 0.2f;  // 20% of cube size
+    overlapAmount = std::max(overlapAmount, minOverlap);
 
     Vector3 boundsMin = center - paddedSize * 0.5f - Vector3(overlapAmount, 0, overlapAmount);
     Vector3 boundsMax = center + paddedSize * 0.5f + Vector3(overlapAmount, noisePadding, overlapAmount);
@@ -984,12 +990,13 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
         }
     }
     
-    // Stage 3: Generate meshes for GPU and remaining CPU patches
+    // Stage 3: Generate meshes remaining CPU patches
     for (auto obj : objects) {
         bool wasCached = obj->meshCacheValid;
         
         // Skip if already processed (cached)
-        if (wasCached /*&& !obj->useGPUCorners*/) continue;
+        if (wasCached)
+        	continue;
         
         const std::vector<Triangle>& objTriangles = obj->generateMesh(viewpoint);
         
@@ -1002,7 +1009,7 @@ std::vector<Triangle> MarchingCubesScene::generateScene(bool clearCachesAfterEac
         auto insertEnd = std::chrono::high_resolution_clock::now();
         triangleInsertTime += std::chrono::duration_cast<std::chrono::microseconds>(insertEnd - insertStart).count() / 1000.0;
     }
-    
+  
     auto sceneEnd = std::chrono::high_resolution_clock::now();
     double totalSceneTime = std::chrono::duration_cast<std::chrono::microseconds>(sceneEnd - sceneStart).count() / 1000.0;
     
@@ -1149,11 +1156,12 @@ std::vector<std::string> MarchingCubesScene::getObjectNames() const {
     }
     return names;
 }
-void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, float yaw,
-                                                float fovHorizontal, float nearDist, 
-                                                float farDist) {
+void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, float yaw, float pitch,
+        float fovHorizontal, float nearDist, float farDist) 
+{
 	float radYaw = yaw * M_PI / 180.0f;
-	    
+	float radPitch = pitch * M_PI / 180.0f;
+	
 	std::set<std::string> desiredPatchNames;
 	
 	struct LODRing {
@@ -1183,11 +1191,20 @@ void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, flo
 			float t = (float)d / depthSteps;
 			float dist = ring.minDist + t * (ring.maxDist - ring.minDist);
 			
-			float width = dist * tan(fovHorizontal / 2.0f) * 1.4f;
+			// Adjust distance based on pitch - looking down sees farther ahead
+			float pitchOffset = 0.0f;
+			if (radPitch < 0) {  // Looking down
+				// Shift the pattern forward proportional to how far down we're looking
+				pitchOffset = -dist * sin(radPitch) * 0.5f;  // 50% compensation
+			}
+			float adjustedDist = dist + pitchOffset;
+			
+			float width = adjustedDist * tan(fovHorizontal / 2.0f) * 1.4f;
 			int patchesAcross = (int)ceil(2.0f * width / ring.patchSize) + 4;
 			
 			for (int w = -patchesAcross/2; w <= patchesAcross/2; w++) {
-				Vector3 viewPos(w * ring.patchSize, 0, -dist);
+				// Use adjusted distance for z-position
+				Vector3 viewPos(w * ring.patchSize, 0, -adjustedDist);
 				
 				float worldX = viewPosition.x + viewPos.x * cos(radYaw) - viewPos.z * sin(radYaw);
 				float worldZ = viewPosition.z + viewPos.x * sin(radYaw) + viewPos.z * cos(radYaw);
@@ -1204,7 +1221,6 @@ void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, flo
 									  std::to_string(nx) + "_" + std::to_string(nz);
 					desiredPatchNames.insert(name);
 				}
-				
 			}
 		}
 	}
@@ -1237,19 +1253,18 @@ void MarchingCubesScene::generateTerrainPatches(const Vector3& viewPosition, flo
     std::cout << "Terrain: " << desiredPatchNames.size() << " patches (" 
               << added << " added, " << removed << " removed)" << std::endl;
 }
-void MarchingCubesScene::updateTerrainIncremental(const Vector3& currentPos, float currentYaw,
-                                                  const Vector3& lastPos, float lastYaw,
-                                                  float fovHorizontal, float nearDist,
-                                                  float farDist) {
+void MarchingCubesScene::updateTerrainIncremental(const Vector3& currentPos, float currentYaw, float currentPitch,
+                                                  const Vector3& lastPos, float lastYaw, float lastPitch,
+                                                  float fovHorizontal, float nearDist, float farDist) {
     float yawChange = abs(currentYaw - lastYaw);
+    float pitchChange = abs(currentPitch - lastPitch);
     Vector3 posChange = currentPos - lastPos;
     float posDist = sqrt(posChange.x * posChange.x + posChange.z * posChange.z);
-    
-    if (yawChange < 5.0f && posDist < 0.5f) { 
-        return;
+ 
+    if (yawChange < 5.0f && pitchChange < 5.0f && posDist < 0.3f) {
+        return;  // No significant change
     }
-    
-    // Just regenerate - it's smart about add/remove
-    generateTerrainPatches(currentPos, currentYaw, fovHorizontal, nearDist, farDist);
+     
+    // Regenerate patches with new pitch
+    generateTerrainPatches(currentPos, currentYaw, currentPitch, fovHorizontal, nearDist, farDist);
 }
-

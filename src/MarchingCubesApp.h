@@ -205,6 +205,7 @@ class GLCanvas : public wxGLCanvas
 	CameraMode m_cameraMode;
 
 	float m_lastTerrainYaw;
+	float m_lastTerrainPitch;
 	Vector3 m_lastTerrainPosition;
 	
 	// FPS camera state
