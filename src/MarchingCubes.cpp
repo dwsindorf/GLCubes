@@ -9,6 +9,17 @@
 //#define TEST
 #define ADD_FLOOR
 // Cube constructor
+
+static uint64_t hashVertex(const Vector3& v) {
+    float snap = 0.001f;
+    int ix = (int)(round(v.x / snap) * 1000);
+    int iy = (int)(round(v.y / snap) * 1000); 
+    int iz = (int)(round(v.z / snap) * 1000);
+    uint64_t key = ((uint64_t)(ix & 0x1FFFFF) << 42) |
+                   ((uint64_t)(iy & 0x1FFFFF) << 21) |
+                   ((uint64_t)(iz & 0x1FFFFF));
+    return key;
+}
 Cube::Cube(Vector3 pos, float s) : position(pos), size(s) {}
 
 // FastVertexCache implementation
@@ -663,8 +674,8 @@ const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& vi
     auto startTime = std::chrono::high_resolution_clock::now();
     
     cache.scalarField = MarchingCubes::field;
-    //MarchingCubes::activeCachePtr = &cache;
-    //MarchingCubes::currentObjectCenter = center;
+   
+    MarchingCubes::currentObjectCenter = center;
 
     lod = newLod;
     
@@ -679,11 +690,12 @@ const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& vi
 
     Vector3 boundsMin = center - paddedSize * 0.5f - Vector3(overlapAmount, 0, overlapAmount);
     Vector3 boundsMax = center + paddedSize * 0.5f + Vector3(overlapAmount, noisePadding, overlapAmount);
-    
-    // Note: If GPU is used, gpuCornerGrid will be filled by GPUPerlinBatch before this is called
-    // The useGPUCorners flag is set by setCornerGridFromGPU()
-    
+        
     auto triangles = generateMeshWithSpatialCulling(boundsMin, boundsMax, lod.cubeSize, lod.resolution, MarchingCubes::isoLevel);
+
+#ifdef CULL_FLOATERS
+    keepLargestComponent(triangles);
+#endif
 
     if (MarchingCubes::useSmoothedNormals) {
         generateSmoothNormals(triangles);
@@ -709,7 +721,7 @@ void MarchingCubesObject::keepLargestComponent(std::vector<Triangle>& triangles)
     std::unordered_map<uint64_t, std::vector<size_t>> vertexToTriangles;
     for (size_t i = 0; i < triangles.size(); i++) {
         for (int v = 0; v < 3; v++) {
-            uint64_t key = cache.getVertexKey(triangles[i].vertices[v]);
+            uint64_t key = hashVertex(triangles[i].vertices[v]);  // Use standalone function
             vertexToTriangles[key].push_back(i);
         }
     }
@@ -764,7 +776,7 @@ void MarchingCubesObject::floodFillComponent(
         component.push_back(current);
 
         for (int v = 0; v < 3; v++) {
-            uint64_t key = cache.getVertexKey(triangles[current].vertices[v]);
+            uint64_t key = hashVertex(triangles[current].vertices[v]);
             auto it = vertexToTriangles.find(key);
             if (it != vertexToTriangles.end()) {
                 for (size_t neighborIdx : it->second) {
@@ -795,7 +807,7 @@ void MarchingCubesObject::generateSmoothNormals(std::vector<Triangle>& triangles
         ).normalize();
         
         for (int vertIdx = 0; vertIdx < 3; vertIdx++) {
-            uint64_t key = cache.getVertexKey(tri.vertices[vertIdx]);
+        	uint64_t key = hashVertex(tri.vertices[vertIdx]);
             normalAccumulator[key] = normalAccumulator[key] + faceNormal;
         }
     }
@@ -841,7 +853,7 @@ void MarchingCubesObject::saveOBJWithNormals(std::vector<Triangle>& triangles, c
     for (size_t t = 0; t < triangles.size(); t++) {
         Triangle& tri = triangles[t];
         for (int v = 0; v < 3; v++) {
-            uint64_t key = cache.getVertexKey(tri.vertices[v]);
+        	uint64_t key = hashVertex(tri.vertices[v]);
             if (vertexIndexMap.find(key) == vertexIndexMap.end()) {
                 vertexIndexMap[key] = uniqueVertices.size();
                 uniqueVertices.push_back(tri.vertices[v]);
@@ -864,7 +876,7 @@ void MarchingCubesObject::saveOBJWithNormals(std::vector<Triangle>& triangles, c
         Triangle& tri = triangles[t];
         int idx[3];
         for (int v = 0; v < 3; v++) {
-            uint64_t key = cache.getVertexKey(tri.vertices[v]);
+        	uint64_t key = hashVertex(tri.vertices[v]);
             idx[v] = vertexIndexMap[key] + 1;
         }
         
