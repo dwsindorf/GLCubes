@@ -22,61 +22,6 @@ static uint64_t hashVertex(const Vector3& v) {
 }
 Cube::Cube(Vector3 pos, float s) : position(pos), size(s) {}
 
-// FastVertexCache implementation
-FastVertexCache::FastVertexCache() : hits(0), misses(0) {}
-
-uint64_t FastVertexCache::makeKey(float x, float y, float z) {
-    float snap = 0.001f;
-    int ix = (int)(round(x / snap) * 1000);
-    int iy = (int)(round(y / snap) * 1000); 
-    int iz = (int)(round(z / snap) * 1000);
-    uint64_t key = ((uint64_t)(ix & 0x1FFFFF) << 42) |
-                   ((uint64_t)(iy & 0x1FFFFF) << 21) |
-                   ((uint64_t)(iz & 0x1FFFFF));
-    return key;
-}
-
-float FastVertexCache::getValue(float x, float y, float z) {
-    uint64_t key = makeKey(x, y, z);
-    auto it = cache.find(key);
-    if (it != cache.end()) {
-        hits++;
-        return it->second;
-    }
-    misses++;
-    float value = scalarField(x, y, z);
-    cache[key] = value;
-    return value;
-}
-
-void FastVertexCache::clear() {
-    cache.clear();
-    hits = misses = 0;
-}
-
-int FastVertexCache::getCacheSize() const {
-    return cache.size();
-}
-
-void FastVertexCache::printStats() {
-    float hitRate = (hits + misses > 0) ? (float)hits / (hits + misses) * 100.0f : 0.0f;
-    std::cout << "  FastCache: " << (hits + misses) << " calls, " << hits
-              << " hits, " << misses << " misses (" << hitRate
-              << "% hit rate) Memory: ~" << (getCacheSize() * 12.0) / (1024.0 * 1024.0) << " MB" << std::endl;
-}
-
-uint64_t FastVertexCache::getVertexKey(const Vector3& v) {
-    return makeKey(v.x, v.y, v.z);
-}
-
-void FastVertexCache::printMemoryUsage() {
-    size_t entries = cache.size();
-    size_t dataSize = entries * (sizeof(uint64_t) + sizeof(float));
-    size_t estimatedTotal = dataSize * 2;
-    std::cout << "Cache entries: " << entries << std::endl;
-    std::cout << "Data size: " << (float)dataSize / (1024 * 1024) << " MB" << std::endl;
-    std::cout << "Estimated total: " << (float)estimatedTotal / (1024 * 1024) << " MB" << std::endl;
-}
 
 // Scalar field functions
 float sphere(float x, float y, float z) {
@@ -167,8 +112,6 @@ float terrain3D(float x, float y, float z) {
 
 // Static variable definitions
 SurfaceFunction MarchingCubes::field = &noisySphere;
-FastVertexCache MarchingCubes::cache;
-FastVertexCache* MarchingCubes::activeCachePtr = &MarchingCubes::cache;
 MarchingCubes::FieldType MarchingCubes::field_type = MarchingCubes::TERRAIN;
 MarchingCubes::SceneType MarchingCubes::scene_type = MarchingCubes::TERRAIN_GRID;
 Vector3 MarchingCubes::currentObjectCenter;
@@ -176,8 +119,6 @@ bool MarchingCubes::useSmoothedNormals = false;
 float MarchingCubes::baseResolution = 8.0f;
 float MarchingCubes::isoLevel = 0.0f;
 GenerationStats MarchingCubes::generationStats;
-
-MarchingCubes::CacheStats MarchingCubes::lastCacheStats;
 
 std::map<int, int> LODCalculator::s_lodStats;
 float LODCalculator::s_terrainDetailScale = 1.0f;
@@ -187,43 +128,6 @@ float LODCalculator::s_farDist = 80.0f;
 
 // Add after the constructor
 MarchingCubesObject::~MarchingCubesObject() {
-    // Cache is automatically cleaned up, but we can track it
-    #ifdef DEBUG_MEMORY
-    std::cout << "Deleting patch '" << name << "' with " 
-              << cache.getCacheSize() << " cache entries" << std::endl;
-    #endif
-}
-// MarchingCubes implementation
-void MarchingCubes::setActiveCache(FastVertexCache* cachePtr) {
-    activeCachePtr = cachePtr;
-}
-
-void MarchingCubes::restoreDefaultCache() {
-    activeCachePtr = &cache;
-}
-
-FastVertexCache& MarchingCubes::getActiveCache() {
-    return activeCachePtr ? *activeCachePtr : cache;
-}
-
-void MarchingCubes::clearCache() {
-    cache.clear();
-}
-
-void MarchingCubes::printAggregateMemoryUsage() {
-    size_t dataSize = lastCacheStats.totalCacheEntries * (sizeof(uint64_t) + sizeof(float));
-    size_t estimatedTotal = dataSize * 2; // Account for hash map overhead
-    
-    float hitRate = (lastCacheStats.totalHits + lastCacheStats.totalMisses > 0) ? 
-                   (float)lastCacheStats.totalHits / (lastCacheStats.totalHits + lastCacheStats.totalMisses) * 100.0f : 0.0f;
-    
-    std::cout << "=== Aggregate Cache Statistics ===" << std::endl;
-    std::cout << "Total calls: " << (lastCacheStats.totalHits + lastCacheStats.totalMisses) << std::endl;
-    std::cout << "Hits: " << lastCacheStats.totalHits << " (" << hitRate << "%)" << std::endl;
-    std::cout << "Misses: " << lastCacheStats.totalMisses << std::endl;
-    std::cout << "Cache entries: " << lastCacheStats.totalCacheEntries << std::endl;
-    std::cout << "Data size: " << (float)dataSize / (1024 * 1024) << " MB" << std::endl;
-    std::cout << "Estimated total: " << (float)estimatedTotal / (1024 * 1024) << " MB" << std::endl;
 }
 
 void MarchingCubes::setField(FieldType newtype) {
@@ -304,7 +208,6 @@ std::vector<Triangle> MarchingCubes::generateMesh(
     };
     
     SurfaceFunction fieldFunc = MarchingCubes::field;
-    CacheStats meshStats;
     
     auto t1 = std::chrono::high_resolution_clock::now();
     
@@ -532,10 +435,6 @@ std::string MarchingCubesObject::getName() const {
     return name; 
 }
 
-size_t MarchingCubesObject::getCacheSize() const { 
-    return cache.getCacheSize(); 
-}
-
 Vector3 MarchingCubesObject::getCenter() const { 
     return center; 
 }
@@ -666,15 +565,12 @@ const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& vi
         
 	// ADD neverGenerated to the condition
 	if (meshCacheValid && !lodChanged && !isoChanged && !fieldChanged && !neverGenerated) {
-		MarchingCubes::lastCacheStats.reset();
 		return cachedMesh;
 	}    
     // Cache is invalid, regenerate mesh
     resetStats();
     auto startTime = std::chrono::high_resolution_clock::now();
-    
-    cache.scalarField = MarchingCubes::field;
-   
+       
     MarchingCubes::currentObjectCenter = center;
 
     lod = newLod;
@@ -684,9 +580,6 @@ const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& vi
     
     float overlapVoxels = 1.5f;
     float overlapAmount = lod.effectiveDetail * overlapVoxels;
-
-    float minOverlap = lod.cubeSize * 0.2f;  // 20% of cube size
-    overlapAmount = std::max(overlapAmount, minOverlap);
 
     Vector3 boundsMin = center - paddedSize * 0.5f - Vector3(overlapAmount, 0, overlapAmount);
     Vector3 boundsMax = center + paddedSize * 0.5f + Vector3(overlapAmount, noisePadding, overlapAmount);
@@ -705,7 +598,7 @@ const std::vector<Triangle>& MarchingCubesObject::generateMesh(const Vector3& vi
     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(endTime - startTime);
     stats.runtime = duration.count();
     stats.trianglesGenerated = triangles.size();
-    stats.totalMemory = getCacheSize() * 12;
+    stats.totalMemory = stats.trianglesGenerated*sizeof(Triangle);
     
     cachedMesh = std::move(triangles);
     meshCacheValid = true;
@@ -826,7 +719,7 @@ void MarchingCubesObject::generateSmoothNormals(std::vector<Triangle>& triangles
         Vector3 smoothNormal(0, 0, 0);
         
         for (int vertIdx = 0; vertIdx < 3; vertIdx++) {
-            uint64_t key = cache.getVertexKey(tri.vertices[vertIdx]);
+            uint64_t key = hashVertex(tri.vertices[vertIdx]);
             smoothNormal = smoothNormal + normalAccumulator[key];
         }
         
@@ -918,10 +811,6 @@ void MarchingCubesObject::printStats() {
 
 void MarchingCubesObject::resetStats() { 
     stats = {}; 
-}
-
-void MarchingCubesObject::clearCache() {
-    cache.clear();
 }
 
 void MarchingCubesObject::invalidateMeshCache() {
@@ -1135,9 +1024,8 @@ MarchingCubesScene::ScenePerformanceStats MarchingCubesScene::getPerformanceStat
         
         // Persistent memory = cached mesh + small corner cache
         size_t meshMemory = obj->stats.trianglesGenerated * sizeof(Triangle);
-        size_t cornerCache = obj->getCacheSize() * (sizeof(uint64_t) + sizeof(float)) * 2;
         
-        totalPersistentMemory += meshMemory + cornerCache;
+        totalPersistentMemory += meshMemory;
     }
     sceneStats.totalObjects = objects.size();
     

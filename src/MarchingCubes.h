@@ -44,24 +44,6 @@ struct Cube {
     Cube(Vector3 pos, float s);
 };
 
-class FastVertexCache {
-private:
-    uint64_t makeKey(float x, float y, float z);
-
-public:
-    int hits, misses;
-    std::unordered_map<uint64_t, float> cache;
-    std::function<float(float, float, float)> scalarField;
-
-    FastVertexCache();
-    float getValue(float x, float y, float z);
-    void clear();
-    int getCacheSize() const;
-    void printStats();
-    uint64_t getVertexKey(const Vector3& v);
-    void printMemoryUsage();
-};
-
 typedef std::function<float(float, float, float)> SurfaceFunction;
 
 // Add near the top with other structs
@@ -110,17 +92,6 @@ public:
  
     static GenerationStats generationStats;
     
-    struct CacheStats {
-		int totalHits = 0;
-		int totalMisses = 0;
-		int totalCacheEntries = 0;
-
-		void reset() {
-			totalHits = totalMisses = totalCacheEntries = 0;
-		}
-	};
-    
-    static CacheStats lastCacheStats;
     static Vector3 currentObjectCenter;
     static float isoLevel;
   
@@ -137,17 +108,9 @@ public:
     static SceneType scene_type;
 
     static SurfaceFunction field;
-    static FastVertexCache cache;
     static bool useSmoothedNormals;
-    static FastVertexCache* activeCachePtr;
     static float baseResolution;
-
-    static void setActiveCache(FastVertexCache* cachePtr);
-    static void restoreDefaultCache();
-    static FastVertexCache& getActiveCache();
-    static void clearCache();
     static void setField(FieldType);
-    static void printAggregateMemoryUsage();
 
     std::vector<Triangle> generateMesh(MarchingCubesObject&, float minX, float maxX, float minY, float maxY, float minZ, float maxZ,
                                       int resolutionX, int resolutionY, int resolutionZ, float cubesize, 
@@ -186,9 +149,7 @@ private:
     Vector3 center;
     Vector3 size;
     std::string name;
-    FastVertexCache cache;
-    
- 
+  
     struct ObjectStats {
         int totalMemory = 0;
         int totalCubes = 0;
